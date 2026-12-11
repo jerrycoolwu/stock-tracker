@@ -197,5 +197,39 @@ class Full(unittest.TestCase):
             snapshot.decrypt(box, "wrong")
 
 
+class Rotation(unittest.TestCase):
+    def test_rotation(self):
+        from core import rotation
+        n = 25
+        S, names, ind = {}, {}, {}
+        def mk(code, step, val=1e8):
+            c, x = [], 100.0
+            for i in range(n):
+                x *= 1 + step / 100
+                c.append(round(x, 4))
+            pct = [None] + [(c[i] / c[i - 1] - 1) * 100 for i in range(1, n)]
+            S[code] = {"c": c, "pct": pct, "val": [val] * (n - 1) + [val * 2],
+                       "f": [10] * 20, "t": [5] * 20}
+            names[code] = "n" + code
+            ind[code] = "IND"
+        for i, code in enumerate(["1101", "1102", "1103"]):
+            mk(code, 2.0)
+        for code in ["2101", "2102", "2103"]:
+            mk(code, -1.0)
+        M = {"dates": [f"2026-11-{i + 1:02d}" for i in range(n)], "S": S, "names": names, "ind": ind}
+        cfg = {"holdings": [{"code": "2101"}], "themes": {"強": ["1101", "1102", "1103"], "弱": ["2101", "2102", "2103", "9999"]}}
+        R = rotation.build(M, cfg)
+        self.assertEqual([t["name"] for t in R["themes"]], ["強", "弱"])
+        strong, weak = R["themes"]
+        self.assertAlmostEqual(strong["r1"], 2.0, places=3)
+        self.assertEqual(strong["up"], 3)
+        self.assertEqual(weak["n"], 3)          # missing code dropped
+        self.assertTrue(weak["has_holding"])
+        self.assertEqual(strong["dranks"], [1] * rotation.LOOKBACK)
+        self.assertAlmostEqual(strong["vol_ratio"], 2.0)
+        self.assertGreater(strong["score"], weak["score"])
+        self.assertEqual(R["code_themes"]["1101"], ["強"])
+
+
 if __name__ == "__main__":
     unittest.main()

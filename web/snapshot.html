@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#0f1216">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>盤後籌碼</title>
-<meta name="claude:search" content="手機版的台股盤後籌碼頁面：持股與自選股、任意個股查詢（K線、均線、KD、RSI、MACD、三大法人、融資融券、借券、集保大戶），以及法人買賣超、大戶增減、信用交易、技術面與漲跌排行，族群與產業強弱。深色卡片式版面，類似券商 App。">
+<meta name="claude:search" content="手機版的台股盤後籌碼頁面：持股與自選股、任意個股查詢（K線、均線、KD、RSI、MACD、三大法人、融資融券、借券、集保大戶），以及法人買賣超、大戶增減、信用交易、技術面與漲跌排行；主流族群熱力圖、族群強度排行、10 日輪動格、大漲股所屬族群與產業強弱。深色卡片式版面，類似券商 App。">
 <style>
   :root { --bg:#0f1216; --panel:#171b21; --panel2:#12161b; --line:#262c35; --text:#e6e9ee; --muted:#8b95a5;
           --up:#ef4444; --down:#22c55e; --accent:#60a5fa; --amber:#f59e0b; --violet:#a78bfa; }
@@ -98,14 +98,15 @@
     <section id="t-find" class="hidden"></section>
     <section id="t-rank" class="hidden"></section>
     <section id="t-group" class="hidden"></section>
+    <section id="t-theme" class="hidden"></section>
     <section id="t-stock" class="hidden"></section>
     <div class="foot">資料來自證交所、櫃買中心、集保結算所公開資料，盤後整理，僅供參考，不是投資建議。</div>
   </main>
   <nav class="tabs">
     <button data-t="hold" class="on">持股</button>
+    <button data-t="group">主流族群</button>
     <button data-t="find">查股票</button>
     <button data-t="rank">盤後排行</button>
-    <button data-t="group">族群</button>
   </nav>
 </div>
 
@@ -350,7 +351,7 @@ function holdCard(h) {
       <div><small>外資 5 日</small>${lots(s.foreign_5d)}${st(s.foreign_streak)}</div>
       <div><small>投信 5 日</small>${lots(s.trust_5d)}${st(s.trust_streak)}</div>
     </div>
-    <div class="tags">${(h.signals || []).map(t => `<span class="tag ${t.tone}">${esc(t.text)}</span>`).join('')}</div></div>`;
+    <div class="tags">${(h.signals || []).map(t => `<span class="tag ${t.tone}">${esc(t.text)}</span>`).join('')}${themeChips(h.code)}</div></div>`;
 }
 function holdView() {
   const held = new Set(D.holdings.map(h => h.code));
@@ -382,20 +383,124 @@ function rankView() {
     (sec.lists.length ? sec.lists.map((l, i) => `<div class="card ${i < 2 ? 'open' : ''}"><div class="row tap" onclick="this.parentNode.classList.toggle('open')"><b>${esc(l.title)}</b><span class="muted small">${l.rows.length} 檔 ▾</span></div>
       <div class="more list">${l.rows.length ? l.rows.map(r => stockRow(r.code, r.m)).join('') : '<div class="muted small">今天沒有符合的股票</div>'}</div></div>`).join('') : '');
 }
+// ---------- 主流族群 (rotation) ----------
+let rotSeg = 'heat', heatBy = 'r1', curTheme = null, rotAll = false;
+const findTheme = name => { const R = D.rotation; return R && (R.themes.find(t => t.name === name) || R.industries.find(t => t.name === name)); };
+function heatColor(v, span) {
+  if (v == null) return '#2a2f38';
+  const a = Math.min(1, Math.abs(v) / span);
+  const base = [42, 47, 56], to = v >= 0 ? [220, 38, 38] : [22, 163, 74];
+  return 'rgb(' + base.map((b, i) => Math.round(b + (to[i] - b) * a)).join(',') + ')';
+}
+function squarify(items, x, y, w, h) {
+  const total = items.reduce((a, b) => a + b.size, 0) || 1, k = w * h / total;
+  const nodes = items.map(it => ({it, a: it.size * k})), out = [];
+  let row = [];
+  const worst = (r, side) => { const s = r.reduce((a, b) => a + b.a, 0), mx = Math.max(...r.map(q => q.a)), mn = Math.min(...r.map(q => q.a)); return Math.max(side * side * mx / (s * s), s * s / (side * side * mn)); };
+  const lay = r => {
+    const s = r.reduce((a, b) => a + b.a, 0);
+    if (w >= h) { const cw = s / h; let yy = y; r.forEach(q => { const rh = q.a / cw; out.push({it: q.it, x, y: yy, w: cw, h: rh}); yy += rh; }); x += cw; w -= cw; }
+    else { const rh = s / w; let xx = x; r.forEach(q => { const cw = q.a / rh; out.push({it: q.it, x: xx, y, w: cw, h: rh}); xx += cw; }); y += rh; h -= rh; }
+  };
+  let i = 0;
+  while (i < nodes.length) {
+    const side = Math.min(w, h), n = nodes[i];
+    if (!row.length || worst(row.concat(n), side) <= worst(row, side)) { row.push(n); i++; } else { lay(row); row = []; }
+  }
+  if (row.length) lay(row);
+  return out;
+}
+function heatmap(list, by, onTap, H = 380) {
+  const tot = list.reduce((a, t) => a + (t.size || 0), 0) || 1;
+  const items = list.map(t => ({...t, size: Math.max(t.size || 0, tot * .006)})).sort((a, b) => b.size - a.size);
+  const span = by === 'r1' ? 4 : by === 'score' ? 50 : 10;
+  return `<svg viewBox="0 0 ${W} ${H}" style="border-radius:8px">` + squarify(items, 0, 0, W, H).map(r => {
+    const t = r.it, v = by === 'score' ? (t.v - 50) : t.v, big = r.w > 46 && r.h > 26, fs = Math.max(9, Math.min(14, r.w / 6));
+    return `<g class="tap" onclick="${onTap}('${esc(t.key)}')"><rect x="${(r.x + .5).toFixed(1)}" y="${(r.y + .5).toFixed(1)}" width="${Math.max(0, r.w - 1).toFixed(1)}" height="${Math.max(0, r.h - 1).toFixed(1)}" fill="${heatColor(v, span)}"/>`
+      + (big ? `<text x="${(r.x + r.w / 2).toFixed(1)}" y="${(r.y + r.h / 2 - 2).toFixed(1)}" text-anchor="middle" fill="#fff" font-size="${fs.toFixed(0)}">${esc(t.label)}</text>
+         <text x="${(r.x + r.w / 2).toFixed(1)}" y="${(r.y + r.h / 2 + fs).toFixed(1)}" text-anchor="middle" fill="#fff" font-size="${(fs - 2).toFixed(0)}" opacity=".9">${by === 'score' ? t.v : sgn(t.v) + '%'}</text>` : '') + '</g>';
+  }).join('') + '</svg>';
+}
+function spark(a, b, w = 84, h = 26) {
+  const all = a.concat(b || []).filter(v => v != null); if (all.length < 2) return '';
+  const lo = Math.min(...all), hi = Math.max(...all), sp = hi - lo || 1;
+  const p = arr => arr.map((v, i) => (i ? 'L' : 'M') + (i * (w - 2) / (arr.length - 1) + 1).toFixed(1) + ' ' + (h - 2 - (h - 4) * (v - lo) / sp).toFixed(1)).join('');
+  return `<svg viewBox="0 0 ${w} ${h}" style="width:${w}px;height:${h}px;display:inline-block">${b ? `<path d="${p(b)}" fill="none" stroke="#5b6472" stroke-width="1"/>` : ''}<path d="${p(a)}" fill="none" stroke="${a[a.length - 1] >= a[0] ? '#ef4444' : '#22c55e'}" stroke-width="1.6"/></svg>`;
+}
+const tagHtml = tags => (tags || []).map(([tone, x]) => `<span class="tag ${tone}">${esc(x)}</span>`).join('');
+function themeRow(t) {
+  return `<div class="card tap${t.has_holding ? ' held' : ''}" onclick="openTheme('${esc(t.name)}')">
+    <div class="row"><div><span class="muted small">#${t.rank}</span> <span class="name">${esc(t.name)}</span> <span class="muted small">${t.n} 檔</span></div>
+      <div class="px"><b class="${cls(t.r1)}">${sgn(t.r1)}%</b></div></div>
+    <div class="row" style="margin-top:4px"><div class="bar" style="flex:1;margin:0 10px 0 0"><i style="width:${t.score}%;background:var(--accent)"></i></div><span class="small muted">強度 ${t.score}</span></div>
+    <div class="row small" style="margin-top:2px"><span>5日 <span class="${cls(t.r5)}">${sgn(t.r5, 1)}%</span></span><span>vs大盤20日 <span class="${cls(t.rs20)}">${sgn(t.rs20, 1)}</span></span><span>上漲 ${t.up}/${t.n}</span>${spark(t.idx, t.bidx, 70, 22)}</div>
+    <div class="row small muted"><span>量能 ${fmt(t.vol_ratio, 1)} 倍</span><span>法人5日 <span class="${cls(t.inst5)}">${sgn(t.inst5, 1)} 億</span></span><span>榜上 ${t.top_days}/10 天</span></div>
+    <div class="tags">${tagHtml(t.tags)}</div></div>`;
+}
+function rotGrid(list, R) {
+  const ds = R.dates.map(d => d.slice(5).replace('-', '/'));
+  const rows = list.map(t => `<tr class="tap" onclick="openTheme('${esc(t.name)}')"><td style="white-space:nowrap;max-width:96px;overflow:hidden;text-overflow:ellipsis">${esc(t.name)}</td>` +
+    t.daily.map((v, i) => `<td style="background:${heatColor(v, 4)};color:#fff;text-align:center;padding:5px 0;font-size:11px">${t.dranks[i]}</td>`).join('') + `<td>${t.top_days}</td></tr>`).join('');
+  return `<div style="overflow-x:auto"><table style="font-size:12px"><tr><th>族群</th>${ds.map(d => `<th style="text-align:center;font-size:10px">${d}</th>`).join('')}<th>榜上</th></tr>${rows}</table></div>
+    <div class="hint">格子裡是當天的族群名次（依當天平均漲跌），顏色是漲跌幅。連續幾天都在前 5 名的才是主流，只亮一天的多半是單日行情。</div>`;
+}
 function groupView() {
-  return `<h2>概念族群（${D.quote_date || '–'} 收盤）</h2>` + (D.groups || []).map(x => {
-    const up = x.up / x.n * 100, dn = x.down / x.n * 100;
-    return `<div class="card${x.has_holding ? ' held' : ''}">
-      <div class="row"><span class="name">${esc(x.group)}</span><b class="${cls(x.avg_pct)}">${sgn(x.avg_pct)}%</b></div>
-      <div class="muted small">漲 ${x.up}・跌 ${x.down}・成交 ${fmt(x.value / 1e8, 1)} 億・金額加權 ${sgn(x.wavg_pct)}%</div>
-      <div class="bar"><i style="width:${up}%;background:var(--up)"></i><i style="width:${100 - up - dn}%;background:#3a4250"></i><i style="width:${dn}%;background:var(--down)"></i></div>
-      <div class="mem">${x.members.map(m => `<span class="${m.held ? 'held' : ''}" onclick="openStock('${m.code}')">${esc(m.name)} <span class="${cls(m.pct)}">${sgn(m.pct)}%</span></span>`).join('')}</div></div>`;
-  }).join('') + `<h2>產業（成交金額加權，${D.industry_date || '–'}）</h2><div class="card"><table>
-    <tr><th>產業</th><th>漲跌%</th><th>漲/跌</th></tr>
-    ${(D.industries || []).map(x => `<tr><td>${esc(x.industry)}<div class="muted" style="font-size:11px">${x.top.map(t => esc(t.name)).join('、')}</div></td>
-      <td class="${cls(x.wavg_pct)}">${sgn(x.wavg_pct)}</td><td>${x.up}/${x.down}</td></tr>`).join('')}</table></div>
-    <h2>上市類股指數（${D.sector_date || '–'}）</h2><div class="card"><table>
-    ${(D.sector_index || []).map(x => `<tr><td>${esc(x.name)}</td><td class="${cls(x.pct)}">${sgn(x.pct)}%</td></tr>`).join('')}</table></div>`;
+  const R = D.rotation;
+  if (!R || !R.themes.length) return '<div class="card muted">還沒有族群資料。</div>';
+  const top = R.themes.slice(0, 3), b = R.bench;
+  const segs = [['heat', '熱力圖'], ['rank', '強弱排行'], ['grid', '輪動'], ['hot', '大漲股'], ['ind', '產業']];
+  let body = '';
+  if (rotSeg === 'heat') {
+    const by = heatBy;
+    body = `<div class="chart-t"><span class="seg">${[['r1', '今日'], ['r5', '5 日'], ['score', '強度']].map(([k, l]) => `<button class="${by === k ? 'on' : ''}" onclick="heatBy='${k}';render()">${l}</button>`).join('')}</span><span>面積＝成交值，點方塊看成分股</span></div>`
+      + heatmap(R.themes.map(t => ({key: t.name, label: t.name, size: t.value_e8, v: by === 'r1' ? t.r1 : by === 'r5' ? t.r5 : t.score})), by, 'openTheme')
+      + `<div class="hint">紅色＝漲、綠色＝跌，顏色越深幅度越大。同一檔股票可能同時屬於幾個族群。</div>`;
+  } else if (rotSeg === 'rank') {
+    const list = rotAll ? R.themes : R.themes.slice(0, 15);
+    body = list.map(themeRow).join('') + (R.themes.length > 15 ? `<button class="star" style="width:100%;padding:8px" onclick="rotAll=!rotAll;render()">${rotAll ? '收起' : '看全部 ' + R.themes.length + ' 個族群'}</button>` : '')
+      + `<div class="hint">強度＝今日、5 日、相對大盤 20 日、量能、法人 5 日、站上月線比例，在族群間排名後加權（0～100）。</div>`;
+  } else if (rotSeg === 'grid') {
+    body = rotGrid(R.themes.slice(0, rotAll ? 99 : 20), R) + (R.themes.length > 20 ? `<button class="star" style="width:100%;padding:8px;margin-top:8px" onclick="rotAll=!rotAll;render()">${rotAll ? '收起' : '看全部'}</button>` : '');
+  } else if (rotSeg === 'hot') {
+    body = (R.hot_count.length ? `<div class="card"><div class="muted small" style="margin-bottom:6px">漲 ${'≥'}7% 且成交值 ≥ 0.5 億的股票集中在：</div><div class="mem">${R.hot_count.map(([g, n]) => `<span onclick="openTheme('${esc(g)}')"><b>${esc(g)}</b> ${n} 檔</span>`).join('')}</div></div>` : '')
+      + `<div class="card list">${R.hot.length ? R.hot.map(h => `<div class="it" onclick="openStock('${h[0]}')"><div><span class="name" style="font-size:15px">${esc(h[1])}</span><span class="code">${h[0]}</span><div class="m">${h[4].map(esc).join('、')}・成交值 ${fmt(h[3])} 億</div></div><div class="px up"><b>${sgn(h[2])}%</b></div></div>`).join('') : '<div class="muted small">今天沒有大漲股。</div>'}</div>`;
+  } else {
+    body = `<div class="chart-t"><span>官方產業分類，${R.industries.length} 個產業</span></div>`
+      + heatmap(R.industries.map(t => ({key: t.name, label: t.name, size: t.value_e8, v: t.r1})), 'r1', 'openTheme', 300)
+      + R.industries.map(themeRow).join('')
+      + `<h2>上市類股指數（${D.sector_date || '–'}）</h2><div class="card"><table>${(D.sector_index || []).map(x => `<tr><td>${esc(x.name)}</td><td class="${cls(x.pct)}">${sgn(x.pct)}%</td></tr>`).join('')}</table></div>`;
+  }
+  return `<div class="card"><div class="row"><b>今日主流（${R.date}）</b><span class="small muted">大盤 ${sgn(b.r1)}%・5日 ${sgn(b.r5, 1)}%</span></div>
+    ${top.map(t => `<div class="row tap" style="margin-top:8px" onclick="openTheme('${esc(t.name)}')"><div><span class="name" style="font-size:15px">${esc(t.name)}</span> <span class="small muted">強度 ${t.score}</span><div>${tagHtml(t.tags)}</div></div>
+      <div class="px"><b class="${cls(t.r1)}">${sgn(t.r1)}%</b><div class="small ${cls(t.r5)}">5日 ${sgn(t.r5, 1)}%</div></div></div>`).join('')}</div>
+    <div class="chips">${segs.map(([k, l]) => `<button class="${rotSeg === k ? 'on' : ''}" onclick="rotSeg='${k}';rotAll=false;render()">${l}</button>`).join('')}</div>` + body;
+}
+function themeView(t) {
+  const R = D.rotation, lead = t.leader;
+  const ranks = t.dranks.map((r, i) => `<td style="background:${heatColor(t.daily[i], 4)};color:#fff;text-align:center;font-size:11px;padding:4px 0">${r}</td>`).join('');
+  return `<div class="card${t.has_holding ? ' held' : ''}"><div class="row"><div><span class="name" style="font-size:19px">${esc(t.name)}</span><span class="code">${t.kind === 'industry' ? '產業' : '族群'}・${t.n} 檔・第 ${t.rank} 名</span></div><b class="${cls(t.r1)}" style="font-size:20px">${sgn(t.r1)}%</b></div>
+    <div class="tags">${tagHtml(t.tags)}</div>
+    <div class="kv" style="margin-top:8px"><div><small>強度</small>${t.score}</div><div><small>5 日</small><span class="${cls(t.r5)}">${sgn(t.r5, 1)}%</span></div><div><small>20 日</small><span class="${cls(t.r20)}">${sgn(t.r20, 1)}%</span></div><div><small>vs大盤20日</small><span class="${cls(t.rs20)}">${sgn(t.rs20, 1)}</span></div>
+      <div><small>上漲家數</small>${t.up}/${t.n}</div><div><small>站上月線</small>${fmt(t.above20 * 100, 0)}%</div><div><small>量能倍數</small>${fmt(t.vol_ratio, 1)}</div><div><small>資金占比</small>${fmt(t.share, 1)}% <span class="${cls(t.share_chg)}" style="font-size:11px">${sgn(t.share_chg, 1)}</span></div>
+      <div><small>成交值</small>${fmt(t.value_e8, 0)} 億</div><div><small>法人今日</small><span class="${cls(t.inst1)}">${sgn(t.inst1, 1)}億</span></div><div><small>法人 5 日</small><span class="${cls(t.inst5)}">${sgn(t.inst5, 1)}億</span></div><div><small>榜上天數</small>${t.top_days}/10</div></div>
+    <div class="chart-t"><b>近 20 日走勢</b><span><i style="background:#ef4444"></i>族群</span><span><i style="background:#5b6472"></i>大盤</span></div>
+    ${lineChart([{data: t.bidx, color: '#5b6472', w: 1.2}, {data: t.idx, color: '#ef4444'}], {h: 110, refs: [100]})}
+    <div class="chart-t"><b>每日名次</b><span>${R.dates[0].slice(5)} ～ ${R.dates[R.dates.length - 1].slice(5)}</span></div>
+    <table><tr>${ranks}</tr></table></div>
+  <div class="card"><table><tr><th>成分股</th><th>今日</th><th>5 日</th><th>成交值</th><th>法人</th></tr>
+    ${t.members.map(m => `<tr class="tap" onclick="openStock('${m[0]}')"><td>${esc(m[1])}${m[0] === lead ? ' <span class="tag up" style="font-size:10px">龍頭</span>' : ''}<div class="muted" style="font-size:11px">${m[0]}</div></td>
+      <td class="${cls(m[2])}">${sgn(m[2])}</td><td class="${cls(m[4])}">${sgn(m[4], 1)}</td><td>${fmt(m[3], 1)}億</td><td>${lots(m[5])}</td></tr>`).join('')}</table>
+    <div class="hint">法人＝外資＋投信今日買賣超（張）。龍頭＝今天上漲股裡成交值最大的一檔。</div></div>`;
+}
+function openTheme(name, push = true) {
+  curTheme = name; curStock = null;
+  if (push) history.pushState({theme: name}, '', '#t:' + encodeURIComponent(name));
+  render(); window.scrollTo(0, 0);
+}
+function themeChips(code) {
+  const R = D.rotation; if (!R) return '';
+  const ts = (R.code_themes || {})[code] || [];
+  return ts.map(n => { const t = findTheme(n); return t ? `<span class="tag tap ${cls(t.r1)}" onclick="event.stopPropagation();openTheme('${esc(n)}')">${esc(n)} #${t.rank} ${sgn(t.r1, 1)}%</span>` : ''; }).join('');
 }
 
 // ---------- stock detail ----------
@@ -447,7 +552,8 @@ function stockView(s) {
       <button class="star ${starred ? 'on' : ''}" onclick="toggleWatch('${s.code}')">${starred ? '★ 自選' : '☆ 自選'}</button></div>
     <div class="row" style="margin-top:6px"><span class="muted small">${s.dates[ci] || ''} 收盤</span><span class="px"><b style="font-size:22px">${fmt(cl)}</b> <span class="${cls(pct)}">${sgn(cl - prev)}（${sgn(pct)}%）</span></span></div>
     <div class="kv" style="margin-top:8px"><div><small>開</small>${fmt(s.o[ci])}</div><div><small>高</small>${fmt(s.h[ci])}</div><div><small>低</small>${fmt(s.l[ci])}</div><div><small>量（張）</small>${fmt(s.v[ci], 0)}</div></div>
-    <div class="tags">${readout(s)}</div></div>
+    <div class="tags">${readout(s)}</div>
+    ${themeChips(s.code) ? `<div class="tags"><span class="muted small">所屬族群 </span>${themeChips(s.code)}</div>` : ''}</div>
 
   <div class="card"><div class="chart-t"><b>K 線</b><span class="seg">${[60, 120].map(r => `<button class="${range === r ? 'on' : ''}" onclick="range=${r};render()">${r} 日</button>`).join('')}</span></div>
     ${candleChart(s, from)}
@@ -493,14 +599,21 @@ async function openStock(code, push = true) {
   }
   if (curStock === code) render();
 }
-function closeStock() { curStock = null; render(); }
+function closeStock() { curStock = null; curTheme = null; render(); }
 
 function render() {
-  const inStock = curStock != null;
-  $('#backBtn').classList.toggle('hidden', !inStock);
-  ['hold', 'find', 'rank', 'group'].forEach(t => $('#t-' + t).classList.toggle('hidden', inStock || t !== curTab));
+  const inStock = curStock != null, inTheme = !inStock && curTheme != null, sub = inStock || inTheme;
+  $('#backBtn').classList.toggle('hidden', !sub);
+  ['hold', 'find', 'rank', 'group'].forEach(t => $('#t-' + t).classList.toggle('hidden', sub || t !== curTab));
   $('#t-stock').classList.toggle('hidden', !inStock);
-  document.querySelectorAll('nav.tabs button').forEach(x => x.classList.toggle('on', !inStock && x.dataset.t === curTab));
+  $('#t-theme').classList.toggle('hidden', !inTheme);
+  document.querySelectorAll('nav.tabs button').forEach(x => x.classList.toggle('on', !sub && x.dataset.t === curTab));
+  if (inTheme) {
+    const t = findTheme(curTheme);
+    $('#title').textContent = curTheme;
+    $('#t-theme').innerHTML = t ? themeView(t) : '<div class="card muted">找不到這個族群</div>';
+    return;
+  }
   if (inStock) {
     const s = CACHE[curStock], r = BY[curStock];
     $('#title').textContent = r ? `${r[1]} ${curStock}` : curStock;
@@ -522,12 +635,12 @@ function show(data) {
   $('#sub').textContent = `收盤 ${D.quote_date || '–'}・法人 ${D.inst_date || '–'}・集保週 ${D.tdcc_week || '–'}・更新 ${D.generated}`;
   $('#demoNote').classList.toggle('hidden', !D.demo);
   document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => {
-    curTab = b.dataset.t; if (curStock) { curStock = null; history.pushState({}, '', '#'); } render(); window.scrollTo(0, 0);
+    curTab = b.dataset.t; if (curStock || curTheme) { curStock = null; curTheme = null; history.pushState({}, '', '#'); } render(); window.scrollTo(0, 0);
   });
   $('#backBtn').onclick = () => history.back();
-  window.onpopstate = e => { const c = (e.state && e.state.stock) || null; if (c) openStock(c, false); else closeStock(); };
+  window.onpopstate = e => { const st = e.state || {}; if (st.stock) openStock(st.stock, false); else if (st.theme) openTheme(st.theme, false); else closeStock(); };
   render();
-  const h = location.hash.slice(1); if (/^\d{4}$/.test(h)) openStock(h, false);
+  const h = location.hash.slice(1); if (/^\d{4}$/.test(h)) openStock(h, false); else if (h.startsWith('t:')) openTheme(decodeURIComponent(h.slice(2)), false);
 }
 
 async function tryUnlock(pw, remember) {

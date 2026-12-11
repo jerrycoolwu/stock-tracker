@@ -22,7 +22,7 @@ import shutil
 import subprocess
 import zlib
 
-from . import analytics, market, update
+from . import rotation, analytics, market, update
 
 ROUNDS = 200_000
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "snapshot.html")
@@ -159,6 +159,7 @@ def write_site(con, cfg, out_dir, password, demo=False, log=print):
         data["stocks"] = market.index_list(M)
         data["screens"] = market.screens(M)
         data["breadth"] = market.breadth(M)
+        data["rotation"] = rotation.build(M, cfg)
         for code in M["S"]:
             raw = _dumps(market.stock_pack(M, code)).encode()
             box = seal(raw, k, salt) if k is not None else {"data": json.loads(raw)}
@@ -170,7 +171,8 @@ def write_site(con, cfg, out_dir, password, demo=False, log=print):
     with open(os.path.join(out_dir, "robots.txt"), "w") as f:
         f.write("User-agent: *\nDisallow: /\n")
     log(f"頁面已產生：{out_dir}（個股檔 {n} 個，{'有密碼' if password else '沒有密碼'}）")
-    return n
+    rot = data.get("rotation") or {}
+    return {"stocks": n, "themes": len(rot.get("themes", [])), "industries": len(rot.get("industries", []))}
 
 
 def build(con, cfg, base_dir, log=print, demo=False):

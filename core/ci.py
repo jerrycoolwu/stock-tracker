@@ -41,8 +41,8 @@ def run(cfg, base):
         return 1
     site = os.path.join(base, "site")
     os.makedirs(site, exist_ok=True)
-    snapshot.write_site(con, cfg, site, pw, log=lambda m: None)
-    print(f"個股檔：{len(os.listdir(os.path.join(site, 's')))} 個")
+    info = snapshot.write_site(con, cfg, site, pw, log=lambda m: None)
+    print(f"個股檔：{len(os.listdir(os.path.join(site, 's')))} 個，族群 {info['themes']} 個，產業 {info['industries']} 個")
     con.execute("VACUUM")
     con.close()
     with open(dbp, "rb") as f:

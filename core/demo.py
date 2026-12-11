@@ -59,7 +59,21 @@ def build(con, cfg):
     db.save_tdcc_sum(con, summarize_tdcc(rows, cfg["big_holder"]))
     days = list(reversed(trading_days_back(130, today)))
     extra = [str(3000 + i * 7) for i in range(120)]
-    universe = codes + [c for c in extra if c not in codes]
+    theme_of = {}
+    for g, cs in list(cfg.get("themes", {}).items()) + list(cfg.get("concept_groups", {}).items()):
+        for c in cs:
+            theme_of.setdefault(c, g)
+    universe = codes + [c for c in list(theme_of) + extra if c not in codes]
+    universe = list(dict.fromkeys(universe))
+    # one shared daily factor per theme, with a few themes in a strong run lately
+    tf = {}
+    for g in dict.fromkeys(theme_of.values()):
+        mu, out = rng.gauss(0, 0.002), []
+        hot = rng.random() < 0.2
+        for k in range(len(days)):
+            m = mu + (0.012 if hot and k > len(days) - 8 else 0)
+            out.append(rng.gauss(m, 0.012))
+        tf[g] = out
     wk = sorted({r["date"] for r in rows})
     for c in universe:
         px = rng.uniform(15, 900)
@@ -68,9 +82,10 @@ def build(con, cfg):
         fin = rng.uniform(500, 20000)
         sb = rng.uniform(0, 5000)
         q, ins, mg, sl = [], [], [], []
-        for d in days:
+        fac = tf.get(theme_of.get(c))
+        for k, d in enumerate(days):
             prev = px
-            px = max(5, px * (1 + drift + rng.gauss(0, 0.02)))
+            px = max(5, px * (1 + drift + rng.gauss(0, 0.015) + (fac[k] if fac else 0)))
             ch = px - prev
             hi = max(px, prev) * (1 + abs(rng.gauss(0, 0.01)))
             lo = min(px, prev) * (1 - abs(rng.gauss(0, 0.01)))
