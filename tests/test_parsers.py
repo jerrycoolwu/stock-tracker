@@ -127,5 +127,75 @@ class Snap(unittest.TestCase):
             snapshot.decrypt(box, "pw2")
 
 
+class Full(unittest.TestCase):
+    def test_twse_day(self):
+        js = {"stat": "OK", "tables": [{"fields": ["指數", "收盤指數"], "data": [["發行量加權股價指數", "23,000"]]},
+              {"fields": ["證券代號", "證券名稱", "成交股數", "成交筆數", "成交金額", "開盤價", "最高價", "最低價",
+                          "收盤價", "漲跌(+/-)", "漲跌價差"],
+               "data": [["2330", "台積電", "30,000,000", "1", "30,000,000,000", "990.00", "1,010.00", "985.00",
+                         "1,000.00", "<p style= color:green>-</p>", "10.00"],
+                        ["0050", "元大台灣50", "1", "1", "1", "1", "1", "1", "1", "+", "0"],
+                        ["1101", "台泥", "0", "0", "0", "--", "--", "--", "--", " ", "0.00"]]}]}
+        rows = sources.finish_quotes(sources.parse_twse_day(js))
+        self.assertEqual([r["code"] for r in rows], ["2330"])
+        r = rows[0]
+        self.assertEqual((r["open"], r["high"], r["close"], r["change"]), (990, 1010, 1000, -10))
+        self.assertAlmostEqual(r["pct"], -10 / 1010 * 100)
+
+    def test_tpex_day(self):
+        js = {"stat": "ok", "date": "20261210", "tables": [{"fields": [
+            "代號", "名稱", "收盤 ", "漲跌", "開盤 ", "最高 ", "最低", "成交股數  ", " 成交金額(元)"],
+            "data": [["8299", "群聯", "500.00", "+5.00", "495.00", "505.00", "490.00", "1,000,000", "500,000,000"]]}]}
+        r = sources.finish_quotes(sources.parse_tpex_day(js))[0]
+        self.assertEqual((r["market"], r["close"], r["change"], r["low"], r["volume"]), ("otc", 500, 5, 490, 1e6))
+
+    def test_twse_margin(self):
+        g = ["買進", "賣出", "現金償還", "前日餘額", "今日餘額", "次一營業日限額"]
+        js = {"stat": "OK", "tables": [{"fields": ["代號", "名稱"] + g + g + ["資券互抵", "註記"],
+              "data": [["　", "合計", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "0", ""],
+                       ["2330", "台積電", "500", "300", "0", "10,000", "10,200", "0",
+                        "10", "20", "0", "1,000", "1,010", "0", "0", ""]]}]}
+        m = sources.parse_twse_margin(js)
+        self.assertEqual(m, {"2330": {"fin": 10200, "fin_chg": 200, "short": 1010, "short_chg": 10}})
+
+    def test_tpex_margin(self):
+        js = {"stat": "ok", "tables": [{"fields": ["代號", "名稱", "前資餘額(張)", "資買", "資賣", "現償", "資餘額",
+              "資屬證金", "資使用率(%)", "資限額", "前券餘額(張)", "券賣", "券買", "券償", "券餘額"],
+              "data": [["8299", "群聯", "2,000", "1", "1", "0", "1,950", "0", "1", "1", "100", "1", "1", "0", "130"]]}]}
+        self.assertEqual(sources.parse_tpex_margin(js)["8299"],
+                         {"fin": 1950, "fin_chg": -50, "short": 130, "short_chg": 30})
+
+    def test_twse_sbl(self):
+        js = {"stat": "OK", "tables": [{"fields": ["代號", "名稱", "前日餘額", "賣出", "買進", "現券", "今日餘額", "限額",
+              "前日餘額", "當日賣出", "當日還券", "當日調整", "當日餘額", "次一營業日可限額", "備註"],
+              "data": [["2330", "台積電", "1", "1", "1", "1", "1", "1",
+                        "5,000,000", "200,000", "100,000", "0", "5,100,000", "1", ""]]}]}
+        self.assertEqual(sources.parse_twse_sbl(js)["2330"], {"bal": 5100, "sell": 200, "ret": 100})
+
+    def test_qfii(self):
+        js = {"stat": "OK", "fields": ["證券代號", "證券名稱", "發行股數", "外資及陸資尚可投資股數",
+              "全體外資及陸資持有股數", "外資及陸資尚可投資比率", "全體外資及陸資持股比率"],
+              "data": [["2330", "台積電", "1", "1", "1", "26.00", "73.50"], ["0050", "x", "1", "1", "1", "1", "50"]]}
+        self.assertEqual(sources.parse_qfii(js), {"2330": 73.5})
+
+    def test_summarize_tdcc(self):
+        rows = [{"date": "2026-12-04", "code": "8299", "tier": 1, "holders": 30000, "pct": 2.5},
+                {"date": "2026-12-04", "code": "8299", "tier": 12, "holders": 50, "pct": 10.0},
+                {"date": "2026-12-04", "code": "8299", "tier": 15, "holders": 120, "pct": 60.0},
+                {"date": "2026-12-04", "code": "8299", "tier": 17, "holders": 30170, "pct": 100.0}]
+        s = sources.summarize_tdcc(rows, CFG["big_holder"])[0]
+        self.assertEqual((s["holders"], s["big"], s["whale"], s["retail"], s["big_holders"]),
+                         (30170, 70.0, 60.0, 2.5, 170))
+
+    def test_encrypt_roundtrip(self):
+        from core import snapshot
+        msg = ("台積電" * 500).encode()
+        box = snapshot.encrypt(msg, "pw")
+        self.assertEqual(box["v"], 2)
+        self.assertEqual(snapshot.decrypt(box, "pw"), msg)
+        with self.assertRaises(Exception):
+            snapshot.decrypt(box, "wrong")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -31,20 +31,19 @@ def run(cfg, base):
     con = db.connect(dbp)
     result = update.run(con, cfg, log=lambda m: None)  # silent: details may name holdings
     for step, r in result.items():
-        print(f"{step}: {'成功' if r == 'ok' else '失敗'}")
+        print(f"{step}: {'成功' if r == 'ok' else '略過' if r == 'skip' else '失敗'}")
     counts = {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
-              for t in ("tdcc", "inst", "quotes", "industry", "sector_index", "us_daily")}
+              for t in ("quotes", "inst", "margin", "sbl", "qfii", "tdcc_sum", "industry", "us_daily")}
+    counts["days"] = con.execute("SELECT count(DISTINCT date) FROM quotes").fetchone()[0]
     print("資料筆數：", ", ".join(f"{k}={v}" for k, v in counts.items()))
     if not pw:
         print("::error::還沒設定密鑰 TRACKER_SNAPSHOT_PASSWORD，為了不公開持股，這次不產生頁面。")
         return 1
-    html = snapshot.render(dict(snapshot.collect(con, cfg), demo=False), pw)
     site = os.path.join(base, "site")
     os.makedirs(site, exist_ok=True)
-    with open(os.path.join(site, "index.html"), "w", encoding="utf-8") as f:
-        f.write(html)
-    with open(os.path.join(site, "robots.txt"), "w") as f:
-        f.write("User-agent: *\nDisallow: /\n")
+    snapshot.write_site(con, cfg, site, pw, log=lambda m: None)
+    print(f"個股檔：{len(os.listdir(os.path.join(site, 's')))} 個")
+    con.execute("VACUUM")
     con.close()
     with open(dbp, "rb") as f:
         box = snapshot.encrypt(f.read(), pw)

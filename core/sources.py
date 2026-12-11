@@ -14,6 +14,7 @@ Sources (all free, no sign-in):
 import csv
 import datetime as dt
 import io
+import os
 import time
 
 from . import net
@@ -359,7 +360,13 @@ def parse_stooq(text):
 
 
 def fetch_us_daily(symbol):
-    rows = parse_stooq(net.get_text(STOOQ, {"s": symbol.lower() + ".us", "i": "d"}))
+    key = os.environ.get("ALPHAVANTAGE_KEY", "").strip()
+    if key:
+        return fetch_us_alphav(symbol, key)
+    text = net.get_text(STOOQ, {"s": symbol.lower() + ".us", "i": "d"})
+    if "<html" in text[:200].lower():
+        raise net.FetchError("Stooq 改成要瀏覽器驗證，程式不能用；請設定 ALPHAVANTAGE_KEY")
+    rows = parse_stooq(text)
     if not rows:
         raise net.FetchError(f"Stooq 沒有 {symbol} 的資料")
     return rows[-120:]
@@ -375,3 +382,261 @@ def trading_days_back(n, today=None):
             out.append(d)
         d -= dt.timedelta(days=1)
     return out
+
+
+# ------------------------------------------------- 全市場日資料 (依日期抓，可回補)
+TWSE_DAY = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX"
+TPEX_DAY = "https://www.tpex.org.tw/www/zh-tw/afterTrading/otc"
+TWSE_MARGIN = "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN"
+TPEX_MARGIN = "https://www.tpex.org.tw/www/zh-tw/margin/balance"
+TWSE_SBL = "https://www.twse.com.tw/rwd/zh/marginTrading/TWT93U"
+TWSE_QFII = "https://www.twse.com.tw/rwd/zh/fund/MI_QFIIS"
+
+
+def is_stock(code):
+    """Common shares: 4 digits, not an ETF (00xx)."""
+    return len(code) == 4 and code.isdigit() and not code.startswith("00")
+
+
+def _sign(x):
+    s = str(x)
+    if "-" in s.replace("<p", ""):
+        return -1
+    return 1
+
+
+def _clean(f):
+    return str(f).replace("<br>", "").replace(" ", "").strip()
+
+
+def _table_with(js, must):
+    for fields, rows in iter_tables(js):
+        f = [_clean(x) for x in (fields or [])]
+        if all(any(m in x for x in f) for m in must):
+            return f, rows
+    return None, None
+
+
+def _col(f, *names, exclude=()):
+    for n in names:
+        for i, x in enumerate(f):
+            if x == n:
+                return i
+    for n in names:
+        for i, x in enumerate(f):
+            if n in x and not any(e in x for e in exclude):
+                return i
+    return None
+
+
+def parse_twse_day(js):
+    f, rows = _table_with(js, ["證券代號", "收盤價", "開盤價"])
+    if not f:
+        return []
+    c = {k: _col(f, n) for k, n in (("code", "證券代號"), ("name", "證券名稱"), ("vol", "成交股數"),
+                                    ("value", "成交金額"), ("open", "開盤價"), ("high", "最高價"),
+                                    ("low", "最低價"), ("close", "收盤價"), ("sign", "漲跌(+/-)"),
+                                    ("chg", "漲跌價差"))}
+    out = []
+    for r in rows:
+        code = str(r[c["code"]]).strip()
+        if not is_stock(code):
+            continue
+        close = num(r[c["close"]])
+        chg = num(r[c["chg"]])
+        if chg is not None:
+            chg = abs(chg) * _sign(r[c["sign"]])
+        out.append({"code": code, "name": str(r[c["name"]]).strip(), "market": "tse",
+                    "open": num(r[c["open"]]), "high": num(r[c["high"]]), "low": num(r[c["low"]]),
+                    "close": close, "change": chg,
+                    "volume": num(r[c["vol"]]) or 0.0, "value": num(r[c["value"]]) or 0.0})
+    return out
+
+
+def parse_tpex_day(js):
+    f, rows = _table_with(js, ["代號", "收盤", "開盤"])
+    if not f:
+        return []
+    c = {k: _col(f, n) for k, n in (("code", "代號"), ("name", "名稱"), ("close", "收盤"),
+                                    ("chg", "漲跌"), ("open", "開盤"), ("high", "最高"), ("low", "最低"),
+                                    ("vol", "成交股數"), ("value", "成交金額"))}
+    out = []
+    for r in rows:
+        code = str(r[c["code"]]).strip()
+        if not is_stock(code):
+            continue
+        out.append({"code": code, "name": str(r[c["name"]]).strip(), "market": "otc",
+                    "open": num(r[c["open"]]), "high": num(r[c["high"]]), "low": num(r[c["low"]]),
+                    "close": num(r[c["close"]]), "change": num(r[c["chg"]]),
+                    "volume": num(r[c["vol"]]) or 0.0, "value": num(r[c["value"]]) or 0.0})
+    return out
+
+
+def finish_quotes(rows):
+    """Fill pct; drop rows that never traded (no close)."""
+    out = []
+    for r in rows:
+        if r["close"] is None:
+            continue
+        chg = r["change"] if r["change"] is not None else 0.0
+        prev = r["close"] - chg
+        r["change"] = chg
+        r["pct"] = chg / prev * 100 if prev else 0.0
+        out.append(r)
+    return out
+
+
+def _ok(js):
+    return str(js.get("stat", "")).lower() == "ok"
+
+
+def fetch_twse_day(day):
+    js = net.get_json(TWSE_DAY, {"date": day.strftime("%Y%m%d"), "type": "ALLBUT0999", "response": "json"})
+    if not _ok(js):
+        return None
+    return finish_quotes(parse_twse_day(js)) or None
+
+
+def fetch_tpex_day(day):
+    js = net.get_json(TPEX_DAY, {"date": day.strftime("%Y/%m/%d"), "type": "EW", "response": "json"})
+    if not _ok(js) or str(js.get("date", "")) != day.strftime("%Y%m%d"):
+        return None  # TPEx answers a holiday with the previous day's table
+    return finish_quotes(parse_tpex_day(js)) or None
+
+
+def parse_twse_margin(js):
+    f, rows = _table_with(js, ["代號", "今日餘額"])
+    if not f:
+        return {}
+    # two groups of 6: 融資 (買進 賣出 現金償還 前日餘額 今日餘額 限額), 融券 (...)
+    out = {}
+    for r in rows:
+        code = str(r[0]).strip()
+        if not is_stock(code) or len(r) < 13:
+            continue
+        fp, fb, sp, sb = num(r[5]), num(r[6]), num(r[11]), num(r[12])
+        if fb is None:
+            continue
+        out[code] = {"fin": fb, "fin_chg": fb - (fp or 0), "short": sb or 0, "short_chg": (sb or 0) - (sp or 0)}
+    return out
+
+
+def parse_tpex_margin(js):
+    f, rows = _table_with(js, ["代號", "資餘額", "券餘額"])
+    if not f:
+        return {}
+    c = {k: _col(f, n) for k, n in (("code", "代號"), ("fp", "前資餘額(張)"), ("fb", "資餘額"),
+                                    ("sp", "前券餘額(張)"), ("sb", "券餘額"))}
+    c["fb"] = next(i for i, x in enumerate(f) if x == "資餘額") if "資餘額" in f else c["fb"]
+    c["sb"] = next(i for i, x in enumerate(f) if x == "券餘額") if "券餘額" in f else c["sb"]
+    out = {}
+    for r in rows:
+        code = str(r[c["code"]]).strip()
+        if not is_stock(code):
+            continue
+        fp, fb, sp, sb = (num(r[c[k]]) for k in ("fp", "fb", "sp", "sb"))
+        if fb is None:
+            continue
+        out[code] = {"fin": fb, "fin_chg": fb - (fp or 0), "short": sb or 0, "short_chg": (sb or 0) - (sp or 0)}
+    return out
+
+
+def fetch_twse_margin(day):
+    js = net.get_json(TWSE_MARGIN, {"date": day.strftime("%Y%m%d"), "selectType": "STOCK", "response": "json"})
+    if not _ok(js):
+        return None
+    return parse_twse_margin(js) or None
+
+
+def fetch_tpex_margin(day):
+    js = net.get_json(TPEX_MARGIN, {"date": day.strftime("%Y/%m/%d"), "response": "json"})
+    if not _ok(js) or str(js.get("date", "")) != day.strftime("%Y%m%d"):
+        return None
+    return parse_tpex_margin(js) or None
+
+
+def parse_twse_sbl(js):
+    """TWT93U: second group is 借券賣出 (股)."""
+    f, rows = _table_with(js, ["代號", "當日餘額"])
+    if not f:
+        return {}
+    i_bal = _col(f, "當日餘額")
+    i_sell = _col(f, "當日賣出")
+    i_ret = _col(f, "當日還券")
+    out = {}
+    for r in rows:
+        code = str(r[0]).strip()
+        if not is_stock(code) or len(r) <= i_bal:
+            continue
+        bal = num(r[i_bal])
+        if bal is None:
+            continue
+        out[code] = {"bal": bal / 1000, "sell": (num(r[i_sell]) or 0) / 1000,
+                     "ret": (num(r[i_ret]) or 0) / 1000}
+    return out
+
+
+def fetch_twse_sbl(day):
+    js = net.get_json(TWSE_SBL, {"date": day.strftime("%Y%m%d"), "response": "json"})
+    if not _ok(js):
+        return None
+    return parse_twse_sbl(js) or None
+
+
+def parse_qfii(js):
+    f, rows = _table_with(js, ["證券代號", "全體外資及陸資持股比率"])
+    if not f:
+        return {}
+    ic, ip = _col(f, "證券代號"), _col(f, "全體外資及陸資持股比率")
+    out = {}
+    for r in rows:
+        code = str(r[ic]).strip()
+        v = num(r[ip])
+        if is_stock(code) and v is not None:
+            out[code] = v
+    return out
+
+
+def fetch_twse_qfii(day):
+    js = net.get_json(TWSE_QFII, {"date": day.strftime("%Y%m%d"), "selectType": "ALLBUT0999", "response": "json"})
+    if not _ok(js):
+        return None
+    return parse_qfii(js) or None
+
+
+def summarize_tdcc(rows, cfg_bh):
+    """All-stock weekly summary: code -> holders, big/whale/retail pct."""
+    agg = {}
+    for r in rows:
+        a = agg.setdefault((r["date"], r["code"]), {"holders": 0, "big": 0.0, "whale": 0.0,
+                                                     "retail": 0.0, "big_holders": 0})
+        t = r["tier"]
+        if 1 <= t <= 15:
+            a["holders"] += r["holders"]
+        if t in cfg_bh["big_tiers"]:
+            a["big"] += r["pct"]
+            a["big_holders"] += r["holders"]
+        if t in cfg_bh["whale_tiers"]:
+            a["whale"] += r["pct"]
+        if t in cfg_bh["retail_tiers"]:
+            a["retail"] += r["pct"]
+    return [{"date": d, "code": c, **v} for (d, c), v in agg.items() if is_stock(c)]
+
+
+# ------------------------------------------------- 美股 (Alpha Vantage, 需自己的免費金鑰)
+ALPHAV = "https://www.alphavantage.co/query"
+
+
+def parse_alphav(js):
+    ts = js.get("Time Series (Daily)") or {}
+    rows = [{"date": d, "close": num(v.get("4. close")), "volume": num(v.get("5. volume")) or 0}
+            for d, v in ts.items()]
+    return sorted([r for r in rows if r["close"] is not None], key=lambda r: r["date"])
+
+
+def fetch_us_alphav(symbol, key):
+    js = net.get_json(ALPHAV, {"function": "TIME_SERIES_DAILY", "symbol": symbol, "apikey": key})
+    rows = parse_alphav(js)
+    if not rows:
+        raise net.FetchError("Alpha Vantage 沒有回傳資料（金鑰或次數限制）")
+    return rows[-120:]

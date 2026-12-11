@@ -7,8 +7,11 @@ Optional lock: with a password set, the data is encrypted inside the file
 and the page asks for the password before showing anything. Scheme (stdlib
 only, mirrored in the browser with WebCrypto):
   k = PBKDF2-HMAC-SHA256(password, salt, 200000 rounds, 64 bytes)
+  plaintext is zlib-compressed first (v2, "z": 1)
   keystream block i = HMAC-SHA256(k[:32], nonce || i)     (counter mode)
   tag = HMAC-SHA256(k[32:], salt || nonce || ciphertext)
+The per-stock files (s/<code>.json) use the same salt, so the browser
+derives the key once; each file has its own nonce.
 """
 import base64
 import hashlib
@@ -17,8 +20,9 @@ import json
 import os
 import shutil
 import subprocess
+import zlib
 
-from . import analytics, update
+from . import analytics, market, update
 
 ROUNDS = 200_000
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "snapshot.html")
@@ -69,59 +73,121 @@ def collect(con, cfg):
 
 
 # ------------------------------------------------------------- lock
+def derive(password, salt, rounds=ROUNDS):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, rounds, 64)
+
+
 def _keystream(key, nonce, n):
+    mac = hmac.new(key, digestmod=hashlib.sha256)
     out = bytearray()
     i = 0
     while len(out) < n:
-        out += hmac.new(key, nonce + i.to_bytes(4, "big"), hashlib.sha256).digest()
+        m = mac.copy()
+        m.update(nonce + i.to_bytes(4, "big"))
+        out += m.digest()
         i += 1
     return bytes(out[:n])
 
 
-def encrypt(plain: bytes, password: str) -> dict:
-    salt, nonce = os.urandom(16), os.urandom(16)
-    k = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, ROUNDS, 64)
-    ct = bytes(a ^ b for a, b in zip(plain, _keystream(k[:32], nonce, len(plain))))
+def _xor(a, b):
+    return (int.from_bytes(a, "big") ^ int.from_bytes(b, "big")).to_bytes(len(a), "big") if a else b""
+
+
+def _b64(x):
+    return base64.b64encode(x).decode()
+
+
+def seal(plain: bytes, k: bytes, salt: bytes, z=True) -> dict:
+    """Encrypt with an already derived key (one PBKDF2 for many files)."""
+    if z:
+        plain = zlib.compress(plain, 9)
+    nonce = os.urandom(16)
+    ct = _xor(plain, _keystream(k[:32], nonce, len(plain)))
     tag = hmac.new(k[32:], salt + nonce + ct, hashlib.sha256).digest()
-    b64 = lambda x: base64.b64encode(x).decode()  # noqa: E731
-    return {"v": 1, "rounds": ROUNDS, "salt": b64(salt), "nonce": b64(nonce), "ct": b64(ct), "tag": b64(tag)}
+    return {"v": 2, "z": 1 if z else 0, "rounds": ROUNDS, "salt": _b64(salt), "nonce": _b64(nonce),
+            "ct": _b64(ct), "tag": _b64(tag)}
+
+
+def encrypt(plain: bytes, password: str, z=True) -> dict:
+    salt = os.urandom(16)
+    return seal(plain, derive(password, salt), salt, z)
 
 
 def decrypt(box: dict, password: str) -> bytes:
     d = lambda k: base64.b64decode(box[k])  # noqa: E731
     salt, nonce, ct = d("salt"), d("nonce"), d("ct")
-    k = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, box["rounds"], 64)
+    k = derive(password, salt, box["rounds"])
     if not hmac.compare_digest(hmac.new(k[32:], salt + nonce + ct, hashlib.sha256).digest(), d("tag")):
         raise ValueError("密碼錯誤")
-    return bytes(a ^ b for a, b in zip(ct, _keystream(k[:32], nonce, len(ct))))
+    plain = _xor(ct, _keystream(k[:32], nonce, len(ct)))
+    return zlib.decompress(plain) if box.get("z") else plain
 
 
 # ------------------------------------------------------------- build
-def render(data, password=None):
+def _dumps(x):
+    return json.dumps(x, ensure_ascii=False, default=str, separators=(",", ":"))
+
+
+def render(data, password=None, k=None, salt=None):
+    """HTML page with the main data inside (encrypted when a password is set)."""
     with open(TEMPLATE, encoding="utf-8") as f:
         tpl = f.read()
-    raw = json.dumps(data, ensure_ascii=False, default=str, separators=(",", ":"))
-    payload = {"locked": encrypt(raw.encode(), password)} if password else {"data": data}
-    blob = json.dumps(payload, ensure_ascii=False, default=str, separators=(",", ":"))
-    return tpl.replace("/*__PAYLOAD__*/null", blob.replace("</", "<\\/"))
+    raw = _dumps(data).encode()
+    if password and k is None:
+        salt = os.urandom(16)
+        k = derive(password, salt)
+    payload = {"locked": seal(raw, k, salt)} if k is not None else {"data": data}
+    return tpl.replace("/*__PAYLOAD__*/null", _dumps(payload).replace("</", "<\\/"))
+
+
+def write_site(con, cfg, out_dir, password, demo=False, log=print):
+    """index.html + s/<code>.json (one small encrypted file per stock, read on
+    demand when a stock is opened) + robots.txt."""
+    data = collect(con, cfg)
+    data["demo"] = demo
+    M = market.load(con)
+    k = salt = None
+    if password:
+        salt = os.urandom(16)
+        k = derive(password, salt)
+    sdir = os.path.join(out_dir, "s")
+    if os.path.isdir(sdir):
+        shutil.rmtree(sdir)
+    os.makedirs(sdir, exist_ok=True)
+    n = 0
+    if M:
+        data["stocks"] = market.index_list(M)
+        data["screens"] = market.screens(M)
+        data["breadth"] = market.breadth(M)
+        for code in M["S"]:
+            raw = _dumps(market.stock_pack(M, code)).encode()
+            box = seal(raw, k, salt) if k is not None else {"data": json.loads(raw)}
+            with open(os.path.join(sdir, code + ".json"), "w", encoding="utf-8") as f:
+                f.write(_dumps(box))
+            n += 1
+    with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
+        f.write(render(data, password, k, salt))
+    with open(os.path.join(out_dir, "robots.txt"), "w") as f:
+        f.write("User-agent: *\nDisallow: /\n")
+    log(f"頁面已產生：{out_dir}（個股檔 {n} 個，{'有密碼' if password else '沒有密碼'}）")
+    return n
 
 
 def build(con, cfg, base_dir, log=print, demo=False):
     sc = cfg.get("snapshot", {})
     password = os.environ.get("TRACKER_SNAPSHOT_PASSWORD") or sc.get("password") or None
-    data = collect(con, cfg)
-    data["demo"] = demo
-    html = render(data, password)
-    out = os.path.join(base_dir, "data", "snapshot", "index.html")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    with open(out, "w", encoding="utf-8") as f:
-        f.write(html)
-    log(f"手機版盤後頁面：{out}（{'有密碼' if password else '沒有密碼'}）")
+    out_dir = os.path.join(base_dir, "data", "snapshot")
+    os.makedirs(out_dir, exist_ok=True)
+    write_site(con, cfg, out_dir, password, demo, log)
+    out = os.path.join(out_dir, "index.html")
     for d in sc.get("copy_to", []) or []:
         d = os.path.expanduser(d)
         try:
             os.makedirs(d, exist_ok=True)
             shutil.copyfile(out, os.path.join(d, "index.html"))
+            if os.path.isdir(os.path.join(d, "s")):
+                shutil.rmtree(os.path.join(d, "s"))
+            shutil.copytree(os.path.join(out_dir, "s"), os.path.join(d, "s"))
             log(f"已複製到 {d}")
             if sc.get("git_push") and os.path.isdir(os.path.join(d, ".git")):
                 if password:
@@ -134,7 +200,7 @@ def build(con, cfg, base_dir, log=print, demo=False):
 
 
 def _git_push(d, log):
-    cmds = [["git", "add", "index.html"],
+    cmds = [["git", "add", "index.html", "s"],
             ["git", "commit", "-m", "snapshot " + update.now_tpe().strftime("%Y-%m-%d %H:%M")],
             ["git", "push"]]
     for c in cmds:

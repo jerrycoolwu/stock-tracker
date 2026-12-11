@@ -1,7 +1,9 @@
-"""After-close update: TDCC weekly, 三大法人 (with backfill), closing quotes,
-industry map, sector index, US daily. Each step is independent: one failed
+"""After-close update for the whole market: daily quotes (OHLC), 三大法人,
+融資融券, 借券賣出, 外資持股 (all backfilled by date), TDCC weekly, industry
+map, sector index, US daily. Each step is independent: one failed
 source does not stop the others."""
 import datetime as dt
+import os
 import traceback
 
 from . import db, net, sources
@@ -35,68 +37,111 @@ def us_codes(cfg):
 
 
 def step_tdcc(con, cfg, log):
-    rows = sources.fetch_tdcc(tw_codes(cfg))
+    rows = sources.fetch_tdcc(None)
     for r in rows:
         r["date"] = norm_date(r["date"])
-    db.save_tdcc(con, rows)
+    focus = tw_codes(cfg)
+    db.save_tdcc(con, [r for r in rows if r["code"] in focus])
+    db.save_tdcc_sum(con, sources.summarize_tdcc(rows, cfg["big_holder"]))
     d = max((r["date"] for r in rows), default=None)
     log(f"集保股權分散：{len(rows)} 筆，資料週 {d}")
+    if not rows:
+        raise net.FetchError("集保沒有資料")
     return d
 
 
-def step_inst(con, cfg, log):
-    want = cfg["institutional"]["backfill_days"]
+_T0 = [None]
+
+
+def _time_left(budget_min):
+    import time
+    if _T0[0] is None:
+        _T0[0] = time.time()
+    return time.time() - _T0[0] < budget_min * 60
+
+
+def backfill(con, kind, want, fetchers, save, log, ready=(15, 30), max_fetch=300, budget_min=40):
+    """Fetch one kind of daily data for the last `want` trading days, newest
+    first, skipping days already stored. fetchers: [(market, fn(day))],
+    fn returns data or None (holiday / not published yet)."""
     now = now_tpe()
     ok_days, fetched = 0, 0
-    fails = {"tse": 0, "otc": 0}
-    for day in sources.trading_days_back(want + 12, now.date()):
-        if ok_days >= want:
+    fails = {m: 0 for m, _ in fetchers}
+    for day in sources.trading_days_back(want + want // 4 + 10, now.date()):
+        if ok_days >= want or fetched >= max_fetch or not _time_left(budget_min):
             break
-        if day == now.date() and now.hour * 60 + now.minute < 15 * 60 + 30:
-            continue  # today's report is published after ~15:00
+        if day == now.date() and now.hour * 60 + now.minute < ready[0] * 60 + ready[1]:
+            continue
         key = day.isoformat()
         got_any = False
-        for market, fn in (("tse", sources.fetch_twse_inst), ("otc", sources.fetch_tpex_inst)):
-            st = db.inst_day_status(con, key, market)
+        for market, fn in fetchers:
+            st = db.day_status(con, kind, key, market)
             if st == "ok":
                 got_any = True
                 continue
             if st == "empty" and day < now.date() - dt.timedelta(days=3):
                 continue
             if fails[market] >= 3:
-                continue  # source looks down; try again next update
+                continue  # source looks down; try again next run
             try:
                 data = fn(day)
                 fetched += 1
                 fails[market] = 0
             except net.FetchError as e:
                 fails[market] += 1
-                log(f"三大法人 {market} {key} 失敗：{e}")
+                log(f"{kind} {market} {key} 失敗：{e}")
                 continue
             if data:
-                db.save_inst(con, key, data)
-                db.mark_inst_day(con, key, market, "ok")
+                save(con, key, data)
+                db.mark_day(con, kind, key, market, "ok")
                 got_any = True
             else:
-                db.mark_inst_day(con, key, market, "empty")
+                db.mark_day(con, kind, key, market, "empty")
         if got_any:
             ok_days += 1
-    log(f"三大法人：已有 {ok_days} 個交易日（本次抓 {fetched} 次）")
+    log(f"{kind}：已有 {ok_days} 個交易日（本次抓 {fetched} 次）")
     if ok_days == 0:
-        raise net.FetchError("三大法人一天都沒有抓到")
+        raise net.FetchError(f"{kind} 一天都沒有抓到")
+    return ok_days
+
+
+def _migrate_inst_days(con):
+    con.execute("INSERT OR IGNORE INTO days SELECT 'inst', date, market, status FROM inst_days")
+    con.commit()
 
 
 def step_quotes(con, cfg, log):
-    rows, errs = sources.fetch_day_quotes()
-    for e in errs:
-        log(f"收盤行情失敗：{e}")
-    if rows:
-        dates = {}
-        for r in rows:
-            dates.setdefault(norm_date(r["date"]) if r["date"] else now_tpe().date().isoformat(), []).append(r)
-        for d, rs in dates.items():
-            db.save_quotes(con, d, rs)
-        log(f"收盤行情：{len(rows)} 檔，日期 {', '.join(sorted(dates))}")
+    want = cfg.get("history", {}).get("quote_days", 120)
+    backfill(con, "quotes", want,
+             [("tse", sources.fetch_twse_day), ("otc", sources.fetch_tpex_day)],
+             db.save_quotes, log, ready=(14, 45))
+
+
+def step_inst(con, cfg, log):
+    _migrate_inst_days(con)
+    want = cfg.get("history", {}).get("inst_days", cfg["institutional"]["backfill_days"])
+    backfill(con, "inst", want,
+             [("tse", sources.fetch_twse_inst), ("otc", sources.fetch_tpex_inst)],
+             db.save_inst, log, ready=(15, 30))
+
+
+def step_margin(con, cfg, log):
+    want = cfg.get("history", {}).get("margin_days", 60)
+    backfill(con, "margin", want,
+             [("tse", sources.fetch_twse_margin), ("otc", sources.fetch_tpex_margin)],
+             db.save_margin, log, ready=(21, 30))
+
+
+def step_sbl(con, cfg, log):
+    want = cfg.get("history", {}).get("sbl_days", 40)
+    backfill(con, "sbl", want, [("tse", sources.fetch_twse_sbl)], db.save_sbl, log, ready=(21, 30))
+
+
+def step_qfii(con, cfg, log):
+    backfill(con, "qfii", 3, [("tse", sources.fetch_twse_qfii)], db.save_qfii, log, ready=(17, 0))
+
+
+def step_industry(con, cfg, log):
     last = db.get_meta(con, "industry_at")
     if not last or last < (now_tpe().date() - dt.timedelta(days=7)).isoformat():
         mp, errs = sources.fetch_industry_map()
@@ -108,24 +153,32 @@ def step_quotes(con, cfg, log):
             log(f"產業別：{len(mp)} 家")
     try:
         idx = sources.fetch_sector_index()
-        d = max((r for r in rows), key=lambda r: r["date"])["date"] if rows else now_tpe().date().isoformat()
-        db.save_sector_index(con, norm_date(d), idx)
+        d = con.execute("SELECT max(date) FROM quotes").fetchone()[0] or now_tpe().date().isoformat()
+        db.save_sector_index(con, d, idx)
         log(f"上市類股指數：{len(idx)} 類")
     except net.FetchError as e:
         log(f"類股指數失敗：{e}")
-    if not rows:
-        raise net.FetchError("收盤行情沒有資料")
+    if not con.execute("SELECT count(*) FROM industry").fetchone()[0]:
+        raise net.FetchError("沒有產業別資料")
+
+
+class Skip(Exception):
+    pass
 
 
 def step_us(con, cfg, log):
-    for sym in us_codes(cfg):
+    syms = us_codes(cfg)
+    if syms and not os.environ.get("ALPHAVANTAGE_KEY", "").strip():
+        raise Skip("沒有設定 ALPHAVANTAGE_KEY")
+    for sym in syms:
         rows = sources.fetch_us_daily(sym)
         db.save_us(con, sym, rows)
         log(f"{sym}：{len(rows)} 天日線，最新 {rows[-1]['date']}")
 
 
-STEPS = [("集保股權分散", step_tdcc), ("三大法人", step_inst),
-         ("收盤行情與族群", step_quotes), ("美股", step_us)]
+STEPS = [("收盤行情", step_quotes), ("三大法人", step_inst), ("產業與類股指數", step_industry),
+         ("集保股權分散", step_tdcc), ("融資融券", step_margin), ("借券賣出", step_sbl),
+         ("外資持股比率", step_qfii), ("美股", step_us)]
 
 
 def run(con, cfg, log=print):
@@ -134,10 +187,14 @@ def run(con, cfg, log=print):
         try:
             fn(con, cfg, log)
             result[name] = "ok"
+        except Skip as e:
+            result[name] = "skip"
+            log(f"{name} 略過：{e}")
         except Exception as e:  # noqa: BLE001
             result[name] = f"失敗：{e}"
             log(f"{name} 失敗：{e}")
             if not isinstance(e, net.FetchError):
                 log(traceback.format_exc(limit=3))
+    db.prune(con)
     db.set_meta(con, "updated_at", now_tpe().strftime("%Y-%m-%d %H:%M"))
     return result

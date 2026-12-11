@@ -54,25 +54,57 @@ def build(con, cfg):
                              "holders": int(rng.uniform(5, 30) if tier >= 12 else rng.uniform(300, 9000)),
                              "shares": 0, "pct": pct})
     db.save_tdcc(con, rows)
-    # institutional + quotes: 20 days
-    from .sources import trading_days_back
-    days = list(reversed(trading_days_back(20, today)))
-    for c in codes:
-        px = rng.uniform(30, 800)
+    # whole-market style data: focus codes + 120 random stocks, 130 days
+    from .sources import summarize_tdcc, trading_days_back
+    db.save_tdcc_sum(con, summarize_tdcc(rows, cfg["big_holder"]))
+    days = list(reversed(trading_days_back(130, today)))
+    extra = [str(3000 + i * 7) for i in range(120)]
+    universe = codes + [c for c in extra if c not in codes]
+    wk = sorted({r["date"] for r in rows})
+    for c in universe:
+        px = rng.uniform(15, 900)
+        drift = rng.gauss(0.0005, 0.002)
         bias = rng.gauss(0, 300)
+        fin = rng.uniform(500, 20000)
+        sb = rng.uniform(0, 5000)
+        q, ins, mg, sl = [], [], [], []
         for d in days:
-            ch = px * rng.gauss(0, 0.02)
-            px += ch
-            db.save_quotes(con, d.isoformat(), [{"code": c, "market": "tse", "name": f"示範{c}",
-                                                 "close": round(px, 2), "change": ch,
-                                                 "pct": ch / (px - ch) * 100, "value": rng.uniform(1e8, 5e9),
-                                                 "volume": 0}])
-            db.save_inst(con, d.isoformat(), {c: {"name": f"示範{c}",
-                                                  "foreign": (bias + rng.gauss(0, 800)) * 1000,
-                                                  "trust": (bias / 3 + rng.gauss(0, 200)) * 1000,
-                                                  "dealer": rng.gauss(0, 150) * 1000, "total": 0}})
+            prev = px
+            px = max(5, px * (1 + drift + rng.gauss(0, 0.02)))
+            ch = px - prev
+            hi = max(px, prev) * (1 + abs(rng.gauss(0, 0.01)))
+            lo = min(px, prev) * (1 - abs(rng.gauss(0, 0.01)))
+            vol = rng.uniform(200, 30000) * 1000
+            q.append((d, {"code": c, "market": "tse" if int(c) % 2 else "otc", "name": f"示範{c}",
+                          "open": round(prev, 2), "high": round(hi, 2), "low": round(lo, 2),
+                          "close": round(px, 2), "change": ch, "pct": ch / prev * 100,
+                          "value": vol * px, "volume": vol}))
+            f = (bias + rng.gauss(0, 800)) * 1000
+            t = (bias / 3 + rng.gauss(0, 200)) * 1000
+            dd = rng.gauss(0, 150) * 1000
+            ins.append((d, {c: {"name": f"示範{c}", "foreign": f, "trust": t, "dealer": dd, "total": f + t + dd}}))
+            nf = max(0, fin + rng.gauss(0, 300))
+            mg.append((d, {c: {"fin": round(nf), "fin_chg": round(nf - fin), "short": round(nf * 0.1),
+                               "short_chg": 0}}))
+            fin = nf
+            sb = max(0, sb + rng.gauss(0, 200))
+            sl.append((d, {c: {"bal": round(sb), "sell": 0, "ret": 0}}))
+        for d, r in q:
+            db.save_quotes(con, d.isoformat(), [r])
+        for d, r in ins[-60:]:
+            db.save_inst(con, d.isoformat(), r)
+        for d, r in mg[-60:]:
+            db.save_margin(con, d.isoformat(), r)
+        for d, r in sl[-40:]:
+            db.save_sbl(con, d.isoformat(), r)
+        db.save_qfii(con, days[-1].isoformat(), {c: rng.uniform(2, 75)})
+        if c not in codes:
+            big = rng.uniform(30, 80)
+            db.save_tdcc_sum(con, [{"date": w, "code": c, "holders": 5000 + i * rng.randint(-50, 50),
+                                    "big": big + i * rng.gauss(0, 0.3), "whale": big * 0.7,
+                                    "retail": 15, "big_holders": 40} for i, w in enumerate(wk)])
     inds = ["半導體", "電子零組件", "電腦及週邊", "光電", "通信網路"]
-    db.save_industry(con, {c: inds[i % len(inds)] for i, c in enumerate(codes)})
+    db.save_industry(con, {c: inds[i % len(inds)] for i, c in enumerate(universe)})
     db.save_sector_index(con, days[-1].isoformat(),
                          [{"name": n, "pct": rng.gauss(0, 1.5), "close": 100} for n in inds])
     s, px = [], 30.0

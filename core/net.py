@@ -10,7 +10,7 @@ UA = "Mozilla/5.0 (personal stock tracker; low-frequency)"
 
 # Minimum seconds between two requests to the same host.
 HOST_GAP = {
-    "www.twse.com.tw": 3.0,
+    "www.twse.com.tw": 3.2,
     "www.tpex.org.tw": 3.0,
     "mis.twse.com.tw": 2.5,
 }

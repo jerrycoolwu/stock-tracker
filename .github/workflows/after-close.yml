@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     outputs:
       has_site: ${{ steps.run.outputs.has_site }}
     steps:
@@ -28,11 +28,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: 取回加密的歷史資料
+        run: |
+          mkdir -p state
+          if git fetch -q --depth 1 origin state 2>/dev/null; then
+            git show FETCH_HEAD:tracker.db.enc > state/tracker.db.enc && echo "已取回"
+          else
+            echo "還沒有歷史資料，從頭開始"
+          fi
       - name: 更新資料並產生頁面
         id: run
         env:
           TRACKER_SNAPSHOT_PASSWORD: ${{ secrets.TRACKER_SNAPSHOT_PASSWORD }}
           TRACKER_HOLDINGS: ${{ secrets.TRACKER_HOLDINGS }}
+          ALPHAVANTAGE_KEY: ${{ secrets.ALPHAVANTAGE_KEY }}
         run: |
           set +e
           python tracker.py ci
@@ -40,12 +49,18 @@ jobs:
           if [ -f site/index.html ]; then echo "has_site=true" >> "$GITHUB_OUTPUT"; fi
           exit $code
       - name: 保存加密後的歷史資料
+        # 只放在 state 分支，每次覆蓋成一個 commit，repo 不會越來越大
         if: always() && hashFiles('state/tracker.db.enc') != ''
         run: |
+          tmp=$(mktemp -d)
+          cp state/tracker.db.enc "$tmp/"
+          cd "$tmp"
+          git init -q -b state
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state/tracker.db.enc
-          git diff --cached --quiet || { git commit -q -m "state update"; git push -q; }
+          git add tracker.db.enc
+          git commit -q -m "state $(date -u +%F)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" state
       - uses: actions/upload-pages-artifact@v3
         if: always() && steps.run.outputs.has_site == 'true'
         with:
