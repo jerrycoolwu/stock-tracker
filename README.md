@@ -53,7 +53,7 @@ python tracker.py           # 啟動，然後打開 http://127.0.0.1:8765
 
 需要的設定（repo 的 Settings）：
 - Secrets and variables → Actions → **Secrets**：`TRACKER_SNAPSHOT_PASSWORD`＝頁面密碼（只有你知道）。沒設的話不會產生頁面。
-- Secrets and variables → Actions → **Variables**（或 Secrets）：`TRACKER_HOLDINGS`＝持股，例如 `8299,6770,8261,6719,6435,8081,SIMO:US`。
+- Secrets and variables → Actions → **Secrets**：`TRACKER_HOLDINGS`＝持股，例如 `8299,6770,8261,6719,6435,8081,SIMO:US`。一定要放 Secrets，不要放 Variables：公開 repo 的執行紀錄是公開的，Variables 的值會被印出來，Secrets 會被遮住。
 - Pages → Build and deployment → Source 選 **GitHub Actions**。
 
 公開 repo 裡別人看得到的：程式碼、族群清單、Actions 執行紀錄（只印每個步驟成功或失敗和資料筆數，不印股票代號）、加密的歷史檔，以及一個要密碼的頁面。持股清單和密碼不在公開內容裡。

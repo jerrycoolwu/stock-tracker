@@ -32,7 +32,7 @@ jobs:
         id: run
         env:
           TRACKER_SNAPSHOT_PASSWORD: ${{ secrets.TRACKER_SNAPSHOT_PASSWORD }}
-          TRACKER_HOLDINGS: ${{ secrets.TRACKER_HOLDINGS || vars.TRACKER_HOLDINGS }}
+          TRACKER_HOLDINGS: ${{ secrets.TRACKER_HOLDINGS }}
         run: |
           set +e
           python tracker.py ci
