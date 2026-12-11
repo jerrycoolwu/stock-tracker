@@ -1,0 +1,73 @@
+"""Print the shape of candidate public data endpoints (fields + first rows)
+so parsers can be written against real responses. Public market data only;
+prints nothing about holdings."""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from core import net  # noqa: E402
+
+D = os.environ.get("PROBE_DATE", "20261210")
+Y, M, DD = D[:4], D[4:6], D[6:]
+ROC = f"{int(Y) - 1911}/{M}/{DD}"
+SL = f"{Y}/{M}/{DD}"
+URLS = [
+    ("twse_mi_index_all", f"https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={D}&type=ALLBUT0999&response=json"),
+    ("tpex_quotes_new", f"https://www.tpex.org.tw/www/zh-tw/afterTrading/otc?date={SL}&type=EW&response=json"),
+    ("tpex_quotes_old", f"https://www.tpex.org.tw/web/stock/aftertrading/otc_quotes_no1430/stk_wn1430_result.php?l=zh-tw&d={ROC}&se=EW&o=json"),
+    ("twse_margin", f"https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?date={D}&selectType=STOCK&response=json"),
+    ("tpex_margin_new", f"https://www.tpex.org.tw/www/zh-tw/margin/balance?date={SL}&response=json"),
+    ("tpex_margin_old", f"https://www.tpex.org.tw/web/stock/margin_trading/margin_balance/margin_bal_result.php?l=zh-tw&o=json&d={ROC}"),
+    ("twse_sbl", f"https://www.twse.com.tw/rwd/zh/marginTrading/TWT93U?date={D}&response=json"),
+    ("twse_qfiis", f"https://www.twse.com.tw/rwd/zh/fund/MI_QFIIS?date={D}&selectType=ALLBUT0999&response=json"),
+    ("stooq_simo", "https://stooq.com/q/d/l/?s=simo.us&i=d"),
+    ("tpex_inst_new", f"https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date={SL}&response=json"),
+]
+
+
+def short(x, n=160):
+    s = json.dumps(x, ensure_ascii=False) if not isinstance(x, str) else x
+    return s[:n]
+
+
+def show(name, url):
+    print(f"\n===== {name}")
+    try:
+        raw = net.get(url, timeout=40, retries=1)
+    except net.FetchError as e:
+        print("FETCH ERROR", str(e)[:300])
+        return
+    print("bytes", len(raw))
+    try:
+        js = json.loads(raw.decode("utf-8-sig"))
+    except Exception:  # noqa: BLE001
+        print("TEXT", raw[:400].decode("utf-8", "replace"))
+        return
+    if isinstance(js, list):
+        print("LIST len", len(js), "first", short(js[:2], 500))
+        return
+    print("keys", list(js.keys())[:20])
+    for k in ("stat", "date", "totalCount", "reportDate", "iTotalRecords", "title"):
+        if k in js:
+            print(k, "=", short(js[k]))
+    tabs = []
+    if "fields" in js and "data" in js:
+        tabs.append({"title": js.get("title"), "fields": js["fields"], "data": js["data"]})
+    for t in js.get("tables") or []:
+        if isinstance(t, dict):
+            tabs.append(t)
+    if js.get("aaData"):
+        tabs.append({"title": "aaData", "fields": js.get("fields") or [], "data": js["aaData"]})
+    for i, t in enumerate(tabs):
+        data = t.get("data") or []
+        print(f"-- table {i} title={short(t.get('title'), 80)} rows={len(data)}")
+        print("   fields", short(t.get("fields"), 900))
+        for r in data[:2]:
+            print("   row", short(r, 600))
+        if t.get("groups"):
+            print("   groups", short(t.get("groups"), 400))
+
+
+for n, u in URLS:
+    show(n, u)
