@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>台股追蹤器</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root { --bg:#0f1216; --panel:#171b21; --line:#262c35; --text:#e6e9ee; --muted:#8b95a5;
+          --up:#ef4444; --down:#22c55e; --accent:#60a5fa; --warn:#f59e0b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 -apple-system,"PingFang TC","Microsoft JhengHei",sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  nav button { background:none; border:0; color:var(--muted); font-size:14px; padding:6px 12px; border-radius:6px; cursor:pointer; }
+  nav button.on { background:var(--panel); color:var(--text); }
+  .meta { margin-left:auto; color:var(--muted); font-size:12px; display:flex; gap:10px; align-items:center; }
+  .btn { background:var(--panel); border:1px solid var(--line); color:var(--text); padding:5px 10px; border-radius:6px; cursor:pointer; font-size:12px; }
+  main { padding:16px 20px; max-width:1400px; margin:auto; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; }
+  .panel h2 { font-size:14px; margin:0 0 10px; color:var(--muted); font-weight:500; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th, td { padding:7px 8px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  th:first-child, td:first-child, td.l, th.l { text-align:left; }
+  tr.click { cursor:pointer; } tr.click:hover { background:#1d232b; } tr.sel { background:#1f2a38; }
+  .up { color:var(--up); } .down { color:var(--down); } .muted { color:var(--muted); }
+  .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; margin:1px 3px 1px 0; border:1px solid; }
+  .tag.up { border-color:#7f1d1d; background:#2a1414; } .tag.down { border-color:#14532d; background:#0f2318; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(380px,1fr)); gap:16px; }
+  .chart { height:260px; }
+  .gcard { border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .gcard.held { border-color:#3b5b85; }
+  .gtitle { display:flex; justify-content:space-between; align-items:baseline; }
+  .gtitle b { font-size:15px; } .big { font-size:20px; font-weight:600; }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; display:flex; margin:6px 0; }
+  .bar i { display:block; height:100%; }
+  .mem { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:12px; margin-top:6px; }
+  .mem span.held { text-decoration:underline; text-underline-offset:3px; }
+  .note { color:var(--muted); font-size:12px; margin-top:8px; }
+  .banner { background:#3a2a0a; border:1px solid #6b4e12; color:#fcd34d; padding:8px 12px; border-radius:8px; margin-bottom:12px; font-size:13px; }
+  pre { white-space:pre-wrap; font-size:12px; color:var(--muted); max-height:360px; overflow:auto; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>台股追蹤器</h1>
+  <nav>
+    <button data-tab="hold" class="on">持股籌碼</button>
+    <button data-tab="group">族群即時</button>
+    <button data-tab="ind">產業排行</button>
+    <button data-tab="stat">資料狀態</button>
+  </nav>
+  <div class="meta"><span id="metaTxt"></span><button class="btn" id="btnUpd">立即更新收盤資料</button></div>
+</header>
+<main>
+  <div id="demoBanner" class="banner hidden">示範模式：畫面上的數字都是隨機產生的，不是真實行情。</div>
+
+  <section id="tab-hold">
+    <div class="panel">
+      <h2>持股總覽（點一列看細節）</h2>
+      <div style="overflow-x:auto"><table id="holdTbl"></table></div>
+      <div class="note">400張大戶比＝集保持股 400 張以上占比（週資料）。法人單位：張。連買/連賣＝到最新交易日為止的連續天數。</div>
+    </div>
+    <div class="grid" id="detail">
+      <div class="panel"><h2 id="d1t">大戶持股比（週）</h2><div class="chart"><canvas id="c1"></canvas></div></div>
+      <div class="panel"><h2 id="d2t">三大法人買賣超（近 20 日，張）</h2><div class="chart"><canvas id="c2"></canvas></div></div>
+    </div>
+  </section>
+
+  <section id="tab-group" class="hidden">
+    <div class="panel">
+      <h2 id="gHead">概念族群強弱</h2>
+      <div class="grid" id="groups"></div>
+      <div class="note">平均漲跌＝族群成分股漲跌幅平均；框線較亮的是包含你持股的族群，持股名稱加底線。族群成分在 config.json 可以自己改。</div>
+    </div>
+  </section>
+
+  <section id="tab-ind" class="hidden">
+    <div class="grid">
+      <div class="panel"><h2 id="iHead">產業別（成交金額加權漲跌，上市+上櫃）</h2><table id="indTbl"></table></div>
+      <div class="panel"><h2 id="sHead">上市類股指數漲跌</h2><table id="secTbl"></table></div>
+    </div>
+  </section>
+
+  <section id="tab-stat" class="hidden">
+    <div class="panel"><h2>資料狀態</h2><table id="statTbl"></table><pre id="log"></pre></div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const fmt = (v, d = 2) => v == null || isNaN(v) ? '–' : Number(v).toLocaleString('zh-TW', {maximumFractionDigits: d, minimumFractionDigits: d});
+const sgn = (v, d = 2) => v == null || isNaN(v) ? '–' : (v > 0 ? '+' : '') + fmt(v, d);
+const cls = v => v > 0 ? 'up' : v < 0 ? 'down' : '';
+const lots = v => v == null ? '–' : `<span class="${cls(v)}">${sgn(v, 0)}</span>`;
+const streak = v => !v ? '' : `<span class="${cls(v)}">${v > 0 ? '連買' : '連賣'}${Math.abs(v)}</span>`;
+async function api(p, opt) { const r = await fetch(p, opt); return r.json(); }
+
+let sel = null, charts = {}, tab = 'hold';
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  tab = b.dataset.tab;
+  ['hold', 'group', 'ind', 'stat'].forEach(t => $('#tab-' + t).classList.toggle('hidden', t !== tab));
+  refresh();
+});
+$('#btnUpd').onclick = async () => { await api('/api/update', {method: 'POST'}); $('#metaTxt').textContent = '更新中…'; };
+
+async function loadHold() {
+  const rows = await api('/api/overview');
+  let h = `<tr><th>股票</th><th>價格</th><th>漲跌%</th><th>400張大戶比</th><th>週變化</th><th>千張大戶比</th>
+    <th>50張以下</th><th>大戶人數</th><th>外資今日</th><th>投信今日</th><th>自營今日</th><th>外資5日</th><th>投信5日</th>
+    <th>外資20日</th><th>投信20日</th><th class="l">訊號</th></tr>`;
+  for (const r of rows) {
+    if (r.market === 'US') {
+      h += `<tr class="click${sel === r.code ? ' sel' : ''}" data-c="${r.code}"><td>${r.name} <span class="muted">${r.code}</span></td>
+        <td>${fmt(r.price)}</td><td class="${cls(r.pct)}">${sgn(r.pct)}</td>
+        <td colspan="13" class="l muted">美股：目前只有日線（${r.price_date || '尚無資料'}）。機構持股是季報 13F，列在下一階段。</td></tr>`;
+      continue;
+    }
+    const b = r.bh, p = r.bh_prev, i = r.inst || {};
+    const d = b && p ? b.big_pct - p.big_pct : null;
+    const dh = b && p ? b.big_holders - p.big_holders : null;
+    h += `<tr class="click${sel === r.code ? ' sel' : ''}" data-c="${r.code}">
+      <td>${r.name} <span class="muted">${r.code}</span></td>
+      <td title="${r.price_src || ''}">${fmt(r.price)}</td><td class="${cls(r.pct)}">${sgn(r.pct)}</td>
+      <td>${b ? fmt(b.big_pct) + '%' : '–'}</td><td class="${cls(d)}">${sgn(d)}</td>
+      <td>${b ? fmt(b.whale_pct) + '%' : '–'}</td><td>${b ? fmt(b.retail_pct) + '%' : '–'}</td>
+      <td>${b ? b.big_holders : '–'} <span class="${cls(dh)}">${dh ? sgn(dh, 0) : ''}</span></td>
+      <td>${lots(i.foreign_today)}</td><td>${lots(i.trust_today)}</td><td>${lots(i.dealer_today)}</td>
+      <td>${lots(i.foreign_5d)}</td><td>${lots(i.trust_5d)}</td>
+      <td>${lots(i.foreign_20d)} ${streak(i.foreign_streak)}</td><td>${lots(i.trust_20d)} ${streak(i.trust_streak)}</td>
+      <td class="l">${(r.signals || []).map(s => `<span class="tag ${s.tone}">${s.text}</span>`).join('')}</td></tr>`;
+  }
+  $('#holdTbl').innerHTML = h;
+  document.querySelectorAll('#holdTbl tr.click').forEach(tr => tr.onclick = () => { sel = tr.dataset.c; loadHold(); loadStock(sel); });
+  if (!sel && rows.length) { sel = rows[0].code; loadStock(sel); }
+}
+
+function chart(id, cfg) {
+  if (typeof Chart === 'undefined') { $('#' + id).parentElement.innerHTML = '<div class="muted">圖表元件載入失敗（需要連網到 cdn.jsdelivr.net）</div>'; return; }
+  if (charts[id]) charts[id].destroy();
+  Chart.defaults.color = '#8b95a5'; Chart.defaults.borderColor = '#262c35';
+  charts[id] = new Chart($('#' + id), cfg);
+}
+
+async function loadStock(code) {
+  const s = await api('/api/stock/' + code);
+  if (s.us) {
+    $('#d1t').textContent = `${code} 收盤價`; $('#d2t').textContent = '（美股暫無籌碼資料）';
+    chart('c1', {type: 'line', data: {labels: s.us.map(x => x.date), datasets: [{label: '收盤', data: s.us.map(x => x.close), borderColor: '#60a5fa', pointRadius: 0}]},
+      options: {maintainAspectRatio: false}});
+    if (charts.c2) { charts.c2.destroy(); delete charts.c2; }
+    return;
+  }
+  $('#d1t').textContent = `${code} 大戶持股比（週，共 ${s.bh.length} 週）`;
+  chart('c1', {type: 'line', data: {labels: s.bh.map(x => x.date), datasets: [
+      {label: '400張以上 %', data: s.bh.map(x => x.big_pct), borderColor: '#ef4444', yAxisID: 'y'},
+      {label: '1000張以上 %', data: s.bh.map(x => x.whale_pct), borderColor: '#f59e0b', yAxisID: 'y'},
+      {label: '50張以下 %', data: s.bh.map(x => x.retail_pct), borderColor: '#22c55e', yAxisID: 'y1'}]},
+    options: {maintainAspectRatio: false, scales: {y: {position: 'left'}, y1: {position: 'right', grid: {display: false}}}}});
+  $('#d2t').textContent = `${code} 三大法人買賣超（近 ${s.inst.length} 日，張）與收盤價`;
+  const px = Object.fromEntries(s.price.map(x => [x.date, x.close]));
+  chart('c2', {data: {labels: s.inst.map(x => x.date.slice(5)), datasets: [
+      {type: 'bar', label: '外資', data: s.inst.map(x => x.foreign), backgroundColor: '#60a5fa', stack: 's'},
+      {type: 'bar', label: '投信', data: s.inst.map(x => x.trust), backgroundColor: '#f59e0b', stack: 's'},
+      {type: 'bar', label: '自營', data: s.inst.map(x => x.dealer), backgroundColor: '#8b95a5', stack: 's'},
+      {type: 'line', label: '收盤', data: s.inst.map(x => px[x.date] ?? null), borderColor: '#e6e9ee', pointRadius: 0, yAxisID: 'y1'}]},
+    options: {maintainAspectRatio: false, scales: {x: {stacked: true}, y: {stacked: true}, y1: {position: 'right', grid: {display: false}}}}});
+}
+
+async function loadGroups() {
+  const g = await api('/api/groups');
+  $('#gHead').textContent = `概念族群強弱　${g.open ? '盤中' : '非交易時段'}　更新 ${g.at || '–'}　來源：${g.source}` + (g.error ? `　⚠ ${g.error}` : '');
+  $('#groups').innerHTML = g.groups.map(x => {
+    const up = x.up / x.n * 100, dn = x.down / x.n * 100;
+    return `<div class="gcard${x.has_holding ? ' held' : ''}">
+      <div class="gtitle"><b>${x.group}</b><span class="big ${cls(x.avg_pct)}">${sgn(x.avg_pct)}%</span></div>
+      <div class="muted" style="font-size:12px">漲 ${x.up}・跌 ${x.down}・共 ${x.n} 檔・成交 ${fmt(x.value / 1e8, 1)} 億・金額加權 ${sgn(x.wavg_pct)}%${x.limit_up ? `・漲停 ${x.limit_up}` : ''}</div>
+      <div class="bar"><i style="width:${up}%;background:var(--up)"></i><i style="width:${100 - up - dn}%;background:#3a4250"></i><i style="width:${dn}%;background:var(--down)"></i></div>
+      <div class="mem">${x.members.map(m => `<span class="${m.held ? 'held' : ''}">${m.name} <span class="${cls(m.pct)}">${sgn(m.pct)}%</span></span>`).join('')}</div></div>`;
+  }).join('') || '<div class="muted">還沒有即時報價（第一次啟動約需 30 秒）</div>';
+}
+
+async function loadInd() {
+  const d = await api('/api/industry');
+  $('#iHead').textContent = `產業別（成交金額加權漲跌，上市+上櫃）${d.date || ''}`;
+  $('#indTbl').innerHTML = '<tr><th>產業</th><th>加權漲跌%</th><th>漲/跌</th><th>成交(億)</th><th class="l">領漲</th></tr>' +
+    (d.industries || []).map(x => `<tr><td>${x.industry}</td><td class="${cls(x.wavg_pct)}">${sgn(x.wavg_pct)}</td>
+      <td>${x.up}/${x.down}</td><td>${fmt(x.value / 1e8, 0)}</td>
+      <td class="l">${x.top.map(t => `${t.name}<span class="${cls(t.pct)}"> ${sgn(t.pct, 1)}</span>`).join('、')}</td></tr>`).join('');
+  $('#sHead').textContent = `上市類股指數漲跌 ${d.index_date || ''}`;
+  $('#secTbl').innerHTML = '<tr><th>類股</th><th>漲跌%</th></tr>' +
+    (d.sector_index || []).map(x => `<tr><td>${x.name}</td><td class="${cls(x.pct)}">${sgn(x.pct)}</td></tr>`).join('');
+}
+
+async function loadStat() {
+  const s = await api('/api/status');
+  $('#statTbl').innerHTML = `<tr><td>最後更新</td><td class="l">${s.updated_at || '尚未更新'}${s.updating ? '（更新中）' : ''}</td></tr>
+    <tr><td>集保股權分散週</td><td class="l">${s.tdcc_week || '–'}</td></tr>
+    <tr><td>三大法人最新日</td><td class="l">${s.inst_date || '–'}</td></tr>`;
+  $('#log').textContent = (s.log || []).join('\n');
+}
+
+async function meta() {
+  const s = await api('/api/status');
+  $('#demoBanner').classList.toggle('hidden', !s.demo);
+  $('#metaTxt').textContent = s.updating ? '收盤資料更新中…' : `收盤資料：${s.updated_at || '尚未更新'}`;
+}
+
+async function refresh() {
+  meta();
+  if (tab === 'hold') loadHold();
+  if (tab === 'group') loadGroups();
+  if (tab === 'ind') loadInd();
+  if (tab === 'stat') loadStat();
+}
+refresh();
+setInterval(refresh, 20000);
+</script>
+</body>
+</html>

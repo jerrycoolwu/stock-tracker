@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0f1216">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>盤後籌碼</title>
+<meta name="claude:search" content="手機版的台股盤後籌碼頁面，列出持股的集保大戶持股比、三大法人買賣超、概念族群與產業漲跌排行。深色卡片式版面，點卡片展開大戶比與法人買賣超圖表。類似券商 App 的籌碼頁。">
+<style>
+  :root { --bg:#0f1216; --panel:#171b21; --line:#262c35; --text:#e6e9ee; --muted:#8b95a5;
+          --up:#ef4444; --down:#22c55e; --accent:#60a5fa; --amber:#f59e0b; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:15px/1.45 -apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;
+         padding:0 0 calc(64px + env(safe-area-inset-bottom)); }
+  header { position:sticky; top:0; z-index:5; background:rgba(15,18,22,.94); backdrop-filter:blur(8px);
+           padding:calc(10px + env(safe-area-inset-top)) 14px 8px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:17px; margin:0; }
+  header .sub { color:var(--muted); font-size:12px; }
+  main { padding:10px 12px; max-width:640px; margin:auto; }
+  nav { position:fixed; bottom:0; left:0; right:0; display:flex; background:var(--panel); border-top:1px solid var(--line);
+        padding-bottom:env(safe-area-inset-bottom); z-index:5; }
+  nav button { flex:1; background:none; border:0; color:var(--muted); font-size:14px; padding:13px 0; }
+  nav button.on { color:var(--text); font-weight:600; box-shadow:inset 0 2px 0 var(--accent); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:10px; }
+  .card.held { border-color:#3b5b85; }
+  .row { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+  .name { font-size:16px; font-weight:600; } .code { color:var(--muted); font-size:12px; margin-left:4px; }
+  .px { font-variant-numeric:tabular-nums; text-align:right; }
+  .px b { font-size:17px; }
+  .up { color:var(--up); } .down { color:var(--down); } .muted { color:var(--muted); }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px 6px; margin-top:10px; font-variant-numeric:tabular-nums; }
+  .stats div { background:#12161b; border-radius:8px; padding:6px 8px; }
+  .stats small { display:block; color:var(--muted); font-size:11px; }
+  .stats span { font-size:14px; }
+  .tags { margin-top:8px; }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; margin:2px 4px 2px 0; border:1px solid; }
+  .tag.up { border-color:#7f1d1d; background:#2a1414; } .tag.down { border-color:#14532d; background:#0f2318; }
+  .more { display:none; margin-top:10px; } .card.open .more { display:block; }
+  .chart-t { color:var(--muted); font-size:12px; margin:10px 0 2px; display:flex; gap:10px; flex-wrap:wrap; }
+  .chart-t i { display:inline-block; width:10px; height:3px; vertical-align:middle; margin-right:3px; }
+  svg { width:100%; display:block; }
+  .hint { color:var(--muted); font-size:12px; text-align:center; margin-top:6px; }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; display:flex; margin:7px 0; }
+  .bar i { display:block; height:100%; }
+  .mem { display:flex; flex-wrap:wrap; gap:3px 12px; font-size:13px; }
+  .mem .held { text-decoration:underline; text-underline-offset:3px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:14px; }
+  td, th { padding:8px 4px; border-bottom:1px solid var(--line); text-align:right; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  td:first-child, th:first-child { text-align:left; }
+  td.top { text-align:left; color:var(--muted); font-size:12px; white-space:normal; }
+  h2 { font-size:14px; color:var(--muted); font-weight:500; margin:14px 2px 8px; }
+  .lock { max-width:360px; margin:18vh auto 0; padding:0 20px; text-align:center; }
+  .lock input { width:100%; font-size:17px; padding:12px; border-radius:10px; border:1px solid var(--line);
+                background:var(--panel); color:var(--text); margin:14px 0 10px; }
+  .lock button { width:100%; font-size:16px; padding:12px; border-radius:10px; border:0; background:var(--accent); color:#06121f; font-weight:600; }
+  .lock label { display:block; margin-top:12px; color:var(--muted); font-size:13px; }
+  .err { color:var(--up); min-height:20px; margin-top:8px; font-size:13px; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div id="lock" class="lock hidden">
+  <h1 style="font-size:20px">盤後籌碼</h1>
+  <div class="muted">輸入密碼查看</div>
+  <input id="pw" type="password" autocomplete="current-password" placeholder="密碼">
+  <button id="unlock">打開</button>
+  <label><input id="remember" type="checkbox" style="width:auto;margin:0 6px 0 0"> 這台手機記住密碼</label>
+  <div id="err" class="err"></div>
+</div>
+
+<div id="app" class="hidden">
+  <header><h1>盤後籌碼</h1><div class="sub" id="sub"></div></header>
+  <main>
+    <div id="demoNote" class="card hidden" style="border-color:#6b4e12;color:#fcd34d;font-size:13px">示範頁面：數字都是隨機產生的，只用來看版面。</div>
+    <section id="t-hold"></section>
+    <section id="t-group" class="hidden"></section>
+    <section id="t-ind" class="hidden"></section>
+  </main>
+  <nav>
+    <button data-t="hold" class="on">持股</button>
+    <button data-t="group">族群</button>
+    <button data-t="ind">產業</button>
+  </nav>
+</div>
+
+<script>
+const PAYLOAD = /*__PAYLOAD__*/null;
+const $ = s => document.querySelector(s);
+const fmt = (v, d = 2) => v == null || isNaN(v) ? '–' : Number(v).toLocaleString('zh-TW', {maximumFractionDigits: d, minimumFractionDigits: d});
+const sgn = (v, d = 2) => v == null || isNaN(v) ? '–' : (v > 0 ? '+' : '') + fmt(v, d);
+const cls = v => v > 0 ? 'up' : v < 0 ? 'down' : '';
+const lots = v => v == null ? '–' : `<span class="${cls(v)}">${sgn(v, 0)}</span>`;
+
+// ---------- unlock (mirrors core/snapshot.py) ----------
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function hmacKey(raw) { return crypto.subtle.importKey('raw', raw, {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']); }
+async function decrypt(box, pw) {
+  const salt = b64(box.salt), nonce = b64(box.nonce), ct = b64(box.ct), tag = b64(box.tag);
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const k = new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', salt, iterations: box.rounds, hash: 'SHA-256'}, base, 512));
+  const macK = await hmacKey(k.slice(32)), encK = await hmacKey(k.slice(0, 32));
+  const msg = new Uint8Array(salt.length + nonce.length + ct.length);
+  msg.set(salt); msg.set(nonce, salt.length); msg.set(ct, salt.length + nonce.length);
+  const t = new Uint8Array(await crypto.subtle.sign('HMAC', macK, msg));
+  if (t.length !== tag.length || t.some((x, i) => x !== tag[i])) throw new Error('密碼不對');
+  const blocks = Math.ceil(ct.length / 32), jobs = [];
+  for (let i = 0; i < blocks; i++) {
+    const m = new Uint8Array(nonce.length + 4); m.set(nonce);
+    new DataView(m.buffer).setUint32(nonce.length, i);
+    jobs.push(crypto.subtle.sign('HMAC', encK, m));
+  }
+  const ks = await Promise.all(jobs), out = new Uint8Array(ct.length);
+  for (let i = 0; i < ct.length; i++) out[i] = ct[i] ^ new Uint8Array(ks[i >> 5])[i & 31];
+  return JSON.parse(new TextDecoder().decode(out));
+}
+
+// ---------- tiny SVG charts ----------
+function lineChart(series, opt = {}) {
+  const W = 340, H = opt.h || 110, P = 4;
+  const all = series.flatMap(s => s.data.filter(v => v != null));
+  if (all.length < 2) return '<div class="hint">資料還不夠畫圖（會隨每週／每日更新累積）</div>';
+  const lo = Math.min(...all), hi = Math.max(...all), span = hi - lo || 1;
+  const n = Math.max(...series.map(s => s.data.length));
+  const x = i => P + (W - 2 * P) * (n === 1 ? 0.5 : i / (n - 1));
+  const y = v => H - P - (H - 2 * P) * (v - lo) / span;
+  const paths = series.map(s => {
+    let d = '', pen = false;
+    s.data.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); pen = true; });
+    return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}">${paths}
+    <text x="${W - P}" y="12" text-anchor="end" fill="#8b95a5" font-size="10">${fmt(hi)}</text>
+    <text x="${W - P}" y="${H - 6}" text-anchor="end" fill="#8b95a5" font-size="10">${fmt(lo)}</text></svg>`;
+}
+function stackBars(inst) {
+  if (!inst.length) return '<div class="hint">還沒有法人資料</div>';
+  const W = 340, H = 120, mid = H / 2, bw = (W - 8) / inst.length;
+  const tot = inst.map(d => [d.foreign, d.trust, d.dealer]);
+  const mx = Math.max(1, ...tot.map(t => Math.max(t.filter(v => v > 0).reduce((a, b) => a + b, 0), -t.filter(v => v < 0).reduce((a, b) => a + b, 0))));
+  const col = ['#60a5fa', '#f59e0b', '#8b95a5'];
+  let r = '';
+  tot.forEach((t, i) => {
+    let pos = mid, neg = mid;
+    t.forEach((v, j) => {
+      const h = Math.abs(v) / mx * (mid - 4);
+      if (v >= 0) { pos -= h; r += `<rect x="${4 + i * bw + 1}" y="${pos.toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${h.toFixed(1)}" fill="${col[j]}"/>`; }
+      else { r += `<rect x="${4 + i * bw + 1}" y="${neg.toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${h.toFixed(1)}" fill="${col[j]}"/>`; neg += h; }
+    });
+  });
+  return `<svg viewBox="0 0 ${W} ${H}"><line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#262c35"/>${r}</svg>`;
+}
+
+// ---------- views ----------
+function holdView(D) {
+  return D.holdings.map(h => {
+    if (h.market === 'US') {
+      return `<div class="card" onclick="this.classList.toggle('open')">
+        <div class="row"><div><span class="name">${h.name}</span><span class="code">${h.code}</span></div>
+        <div class="px"><b>${fmt(h.price)}</b> <span class="${cls(h.pct)}">${sgn(h.pct)}%</span></div></div>
+        <div class="muted" style="font-size:12px;margin-top:4px">美股收盤 ${h.price_date || '–'}</div>
+        <div class="more"><div class="chart-t">近 60 日收盤</div>${lineChart([{data: (h.us || []).map(x => x.close), color: '#60a5fa'}])}</div></div>`;
+    }
+    const b = h.bh || [], last = b[b.length - 1], prev = b[b.length - 2], s = h.inst_sum || {};
+    const d = last && prev ? last.big_pct - prev.big_pct : null;
+    const st = v => !v ? '' : ` <small class="${cls(v)}" style="display:inline">${v > 0 ? '連買' : '連賣'}${Math.abs(v)}</small>`;
+    const pxBy = Object.fromEntries((h.px || []).map(p => [p.date, p.close]));
+    return `<div class="card" onclick="this.classList.toggle('open')">
+      <div class="row"><div><span class="name">${h.name}</span><span class="code">${h.code}</span></div>
+      <div class="px"><b>${fmt(h.price)}</b> <span class="${cls(h.pct)}">${sgn(h.pct)}%</span></div></div>
+      <div class="stats">
+        <div><small>400張大戶</small><span>${last ? fmt(last.big_pct) + '%' : '–'}</span> <span class="${cls(d)}" style="font-size:12px">${d == null ? '' : sgn(d)}</span></div>
+        <div><small>千張大戶</small><span>${last ? fmt(last.whale_pct) + '%' : '–'}</span></div>
+        <div><small>50張以下</small><span>${last ? fmt(last.retail_pct) + '%' : '–'}</span></div>
+        <div><small>外資今日</small>${lots(s.foreign_today)}</div>
+        <div><small>投信今日</small>${lots(s.trust_today)}</div>
+        <div><small>自營今日</small>${lots(s.dealer_today)}</div>
+        <div><small>外資 5 日</small>${lots(s.foreign_5d)}${st(s.foreign_streak)}</div>
+        <div><small>投信 5 日</small>${lots(s.trust_5d)}${st(s.trust_streak)}</div>
+        <div><small>大戶人數</small><span>${last ? last.big_holders : '–'}</span> <span class="${cls(last && prev ? last.big_holders - prev.big_holders : 0)}" style="font-size:12px">${last && prev ? sgn(last.big_holders - prev.big_holders, 0) : ''}</span></div>
+      </div>
+      <div class="tags">${(h.signals || []).map(t => `<span class="tag ${t.tone}">${t.text}</span>`).join('')}</div>
+      <div class="more">
+        <div class="chart-t"><span><i style="background:#ef4444"></i>400張以上%</span><span><i style="background:#f59e0b"></i>千張以上%</span><span>（近 ${b.length} 週）</span></div>
+        ${lineChart([{data: b.map(x => x.big_pct), color: '#ef4444'}, {data: b.map(x => x.whale_pct), color: '#f59e0b'}])}
+        <div class="chart-t"><span><i style="background:#60a5fa"></i>外資</span><span><i style="background:#f59e0b"></i>投信</span><span><i style="background:#8b95a5"></i>自營</span><span>（近 ${(h.inst || []).length} 日，張）</span></div>
+        ${stackBars(h.inst || [])}
+        <div class="chart-t">同期間收盤價</div>
+        ${lineChart([{data: (h.inst || []).map(x => pxBy[x.date] ?? null), color: '#e6e9ee'}], {h: 80})}
+      </div>
+      <div class="hint">點一下看圖</div></div>`;
+  }).join('') + `<div class="hint">400張大戶比＝集保 400 張以上持股占比（週資料）。法人單位：張。</div>`;
+}
+function groupView(D) {
+  return `<h2>概念族群（${D.quote_date || '–'} 收盤）</h2>` + (D.groups || []).map(x => {
+    const up = x.up / x.n * 100, dn = x.down / x.n * 100;
+    return `<div class="card${x.has_holding ? ' held' : ''}">
+      <div class="row"><span class="name">${x.group}</span><b class="${cls(x.avg_pct)}">${sgn(x.avg_pct)}%</b></div>
+      <div class="muted" style="font-size:12px">漲 ${x.up}・跌 ${x.down}・成交 ${fmt(x.value / 1e8, 1)} 億・金額加權 ${sgn(x.wavg_pct)}%</div>
+      <div class="bar"><i style="width:${up}%;background:var(--up)"></i><i style="width:${100 - up - dn}%;background:#3a4250"></i><i style="width:${dn}%;background:var(--down)"></i></div>
+      <div class="mem">${x.members.map(m => `<span class="${m.held ? 'held' : ''}">${m.name} <span class="${cls(m.pct)}">${sgn(m.pct)}%</span></span>`).join('')}</div></div>`;
+  }).join('') + '<div class="hint">框線較亮＝含你的持股；持股名稱加底線。</div>';
+}
+function indView(D) {
+  return `<h2>產業（成交金額加權，${D.industry_date || '–'}）</h2><div class="card"><table>
+    <tr><th>產業</th><th>漲跌%</th><th>漲/跌</th></tr>
+    ${(D.industries || []).map(x => `<tr><td>${x.industry}<div class="muted" style="font-size:11px">${x.top.map(t => t.name).join('、')}</div></td>
+      <td class="${cls(x.wavg_pct)}">${sgn(x.wavg_pct)}</td><td>${x.up}/${x.down}</td></tr>`).join('')}</table></div>
+    <h2>上市類股指數（${D.sector_date || '–'}）</h2><div class="card"><table>
+    ${(D.sector_index || []).map(x => `<tr><td>${x.name}</td><td class="${cls(x.pct)}">${sgn(x.pct)}%</td></tr>`).join('')}</table></div>`;
+}
+
+function show(D) {
+  $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
+  $('#sub').textContent = `收盤 ${D.quote_date || '–'}・法人 ${D.inst_date || '–'}・集保週 ${D.tdcc_week || '–'}・產生於 ${D.generated}`;
+  $('#demoNote').classList.toggle('hidden', !D.demo);
+  $('#t-hold').innerHTML = holdView(D); $('#t-group').innerHTML = groupView(D); $('#t-ind').innerHTML = indView(D);
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+    ['hold', 'group', 'ind'].forEach(t => $('#t-' + t).classList.toggle('hidden', t !== b.dataset.t));
+    window.scrollTo(0, 0);
+  });
+}
+
+async function tryUnlock(pw, remember) {
+  $('#err').textContent = '解鎖中…';
+  try {
+    const D = await decrypt(PAYLOAD.locked, pw);
+    if (remember) localStorage.setItem('snapPw', pw);
+    show(D);
+  } catch (e) {
+    localStorage.removeItem('snapPw');
+    $('#err').textContent = window.crypto && crypto.subtle ? '密碼不對' : '這個瀏覽器不支援解鎖（需要 https 網址或較新的瀏覽器）';
+  }
+}
+
+if (!PAYLOAD) {
+  document.body.innerHTML = '<p style="padding:20px">這是範本檔，請用 <code>python tracker.py snapshot</code> 產生。</p>';
+} else if (PAYLOAD.data) {
+  show(PAYLOAD.data);
+} else {
+  $('#lock').classList.remove('hidden');
+  $('#unlock').onclick = () => tryUnlock($('#pw').value, $('#remember').checked);
+  $('#pw').onkeydown = e => { if (e.key === 'Enter') $('#unlock').click(); };
+  const saved = localStorage.getItem('snapPw');
+  if (saved) tryUnlock(saved, true);
+}
+</script>
+</body>
+</html>

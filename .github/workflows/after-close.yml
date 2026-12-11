@@ -1,0 +1,63 @@
+name: after-close
+# 每天收盤後在 GitHub 雲端更新資料並發布加密的手機頁面。
+# 時間是 UTC：07:45 / 13:40 = 台北 15:45 / 21:40（週一到週五）；週六 02:00 = 台北 10:00（集保週資料）。
+on:
+  schedule:
+    - cron: "45 7 * * 1-5"
+    - cron: "40 13 * * 1-5"
+    - cron: "0 2 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: after-close
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      has_site: ${{ steps.run.outputs.has_site }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 更新資料並產生頁面
+        id: run
+        env:
+          TRACKER_SNAPSHOT_PASSWORD: ${{ secrets.TRACKER_SNAPSHOT_PASSWORD }}
+          TRACKER_HOLDINGS: ${{ secrets.TRACKER_HOLDINGS || vars.TRACKER_HOLDINGS }}
+        run: |
+          set +e
+          python tracker.py ci
+          code=$?
+          if [ -f site/index.html ]; then echo "has_site=true" >> "$GITHUB_OUTPUT"; fi
+          exit $code
+      - name: 保存加密後的歷史資料
+        if: always() && hashFiles('state/tracker.db.enc') != ''
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/tracker.db.enc
+          git diff --cached --quiet || { git commit -q -m "state update"; git push -q; }
+      - uses: actions/upload-pages-artifact@v3
+        if: always() && steps.run.outputs.has_site == 'true'
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: always() && needs.build.outputs.has_site == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
