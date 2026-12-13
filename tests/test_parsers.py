@@ -231,5 +231,32 @@ class Rotation(unittest.TestCase):
         self.assertEqual(R["code_themes"]["1101"], ["強"])
 
 
+    def test_suggest_and_rs(self):
+        import math
+        from core import rotation
+        n = 70
+        S, names = {}, {}
+        def mk(code, f, val=2e8):
+            c, x, pct = [], 100.0, []
+            for i in range(n):
+                p = f(i)
+                x *= 1 + p / 100
+                c.append(x)
+                pct.append(p)
+            S[code] = {"c": c, "pct": pct, "val": [val] * n, "f": [0] * 60, "t": [0] * 60, "mf": [0] * 60}
+            names[code] = code
+        wave = lambda i: 2 * math.sin(i / 3) + .3
+        for code in ("1101", "1102", "1103"):
+            mk(code, wave)
+        mk("1104", lambda i: wave(i) + .1 * math.cos(i))   # moves with the theme, not in the list
+        mk("2201", lambda i: 2 * math.cos(i * 1.7))         # unrelated
+        M = {"dates": [str(i) for i in range(n)], "S": S, "names": names, "ind": {}}
+        R = rotation.build(M, {"themes": {"波": ["1101", "1102", "1103"]}})
+        t = R["themes"][0]
+        self.assertEqual([x[0] for x in t["suggest"]], ["1104"])
+        self.assertTrue(all(1 <= v <= 99 for v in R["rs"].values()))
+        self.assertIn("1104", R["rs"])
+
+
 if __name__ == "__main__":
     unittest.main()

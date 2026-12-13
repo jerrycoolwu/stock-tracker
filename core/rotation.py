@@ -14,6 +14,9 @@ Input is market.load(con) (per-code arrays); no network.
 LOOKBACK = 10        # days in the rotation grid
 TOP = 5              # "on top" = daily rank within this many
 MIN_MEMBERS = 3
+MIN_LIQ = 2e7        # 20 日均成交值門檻（RS、建議成分股）
+SUGGEST_LIQ = 1e8
+SUGGEST_CORR = .6
 HOT_PCT = 7.0        # 大漲 threshold for the 漲停/大漲 table
 HOT_VALUE = 5e7      # with at least this 成交值 (NT$)
 
@@ -64,6 +67,52 @@ def _bench(M):
             x *= 1 + p / 100
         return (x - 1) * 100
     return daily, {"r1": round(daily[-1], 2), "r5": round(comp(5), 2), "r20": round(comp(20), 2)}
+
+
+def rs_ratings(M):
+    """IBD 式相對強度 1～99：0.4×20日 + 0.3×60日 + 0.3×120日報酬，在流動性夠的股票間排名。"""
+    raw = {}
+    for c, s in M["S"].items():
+        v20 = _mean(s["val"][-20:])
+        if not v20 or v20 < MIN_LIQ:
+            continue
+        r20, r60, r120 = _ret(s["c"], 20), _ret(s["c"], 60), _ret(s["c"], len(s["c"]) - 1)
+        if r20 is None or r60 is None:
+            continue
+        raw[c] = .4 * r20 + .3 * r60 + .3 * (r120 if r120 is not None else r60)
+    codes = list(raw)
+    pr = _pctile([raw[c] for c in codes])
+    return {c: max(1, min(99, round(p))) for c, p in zip(codes, pr)}
+
+
+def _flows(M, mem):
+    """外資、投信 5/20 日（億元），融資 5 日增減（億元），集保 400 張大戶週變化（百分點，成員平均）。"""
+    S = M["S"]
+    out = {"f5": 0.0, "t5": 0.0, "f20": 0.0, "t20": 0.0, "m5": 0.0}
+    for c in mem:
+        s = S[c]
+        for i in range(1, 21):
+            if len(s["f"]) < i:
+                break
+            px = s["c"][-i] or s["c"][-1] or 0
+            f = (s["f"][-i] or 0) * 1000 * px / 1e8
+            t = (s["t"][-i] or 0) * 1000 * px / 1e8
+            out["f20"] += f
+            out["t20"] += t
+            if i <= 5:
+                out["f5"] += f
+                out["t5"] += t
+        mf = [x for x in s.get("mf", [])[-6:]]
+        if len(mf) == 6 and mf[0] is not None and mf[-1] is not None:
+            out["m5"] += (mf[-1] - mf[0]) * 1000 * (s["c"][-1] or 0) / 1e8
+    chg = []
+    for c in mem:
+        w = M.get("weeks", {}).get(c, [])
+        if len(w) >= 2 and w[-1][0] == (M.get("week_dates") or [None])[-1]:
+            chg.append(w[-1][1] - w[-2][1])
+    out["big_chg"] = _mean(chg)
+    out["big_n"] = len(chg)
+    return out
 
 
 def _theme_stats(M, codes, bench_daily, mkt_val, mkt_val_avg):
@@ -128,7 +177,7 @@ def _theme_stats(M, codes, bench_daily, mkt_val, mkt_val_avg):
     members.sort(key=lambda m: -(m[2] if m[2] is not None else -99))
     ups = [m for m in members if (m[2] or 0) > 0]
     leader = max(ups, key=lambda m: m[3])[0] if ups else None      # 成交值最大的上漲股 = 龍頭
-    return {"n": len(mem), "daily": daily[-LOOKBACK:], "r1": r1, "r5": r5, "r20": r20,
+    return {"n": len(mem), "daily": daily[-LOOKBACK:], "daily_full": daily, "codes": mem, **_flows(M, mem), "r1": r1, "r5": r5, "r20": r20,
             "rs5": r5 - (b5 - 1) * 100, "rs20": r20 - (b20 - 1) * 100,
             "up": up, "up_ratio": up / len(mem), "above20": above / len(mem),
             "value": val, "vol_ratio": val / val_avg if val_avg else None,
@@ -193,6 +242,14 @@ def _tag(rows):
             t.append(["up", "法人 5 日買超"])
         if r["top_days"] >= 3 and r["r1"] < -1 and r["vol_ratio"] and r["vol_ratio"] >= 1.3:
             t.append(["down", "強勢族群爆量收黑"])
+        if r["inst5"] > 0 and r["m5"] < 0:
+            t.append(["up", "法人買、融資減"])
+        if r["inst5"] < 0 and r["m5"] > 0:
+            t.append(["down", "法人賣、融資增"])
+        if r["big_chg"] is not None and r["big_n"] >= 3 and r["big_chg"] >= .3:
+            t.append(["up", f"大戶週增 {r['big_chg']:+.2f}%"])
+        if r["big_chg"] is not None and r["big_n"] >= 3 and r["big_chg"] <= -.3:
+            t.append(["down", f"大戶週減 {r['big_chg']:+.2f}%"])
         if r["rs20"] < -5 and r["r1"] > 2:
             t.append(["", "弱勢反彈"])
         r["tags"] = t
@@ -208,7 +265,49 @@ def _out(r):
             "inst1": rd(r["inst1"], 1), "inst5": rd(r["inst5"], 1),
             "daily": [rd(x) for x in r["daily"]], "dranks": r["dranks"], "top_days": r["top_days"],
             "idx": r["idx"], "bidx": r["bidx"], "leader": r["leader"], "members": r["members"],
-            "tags": r.get("tags", []), "has_holding": r["has_holding"]}
+            "tags": r.get("tags", []), "has_holding": r["has_holding"],
+            "f5": rd(r["f5"], 1), "t5": rd(r["t5"], 1), "f20": rd(r["f20"], 1), "t20": rd(r["t20"], 1),
+            "m5": rd(r["m5"], 1), "big_chg": rd(r["big_chg"]), "big_n": r["big_n"],
+            "suggest": r.get("suggest", [])}
+
+
+def _corr(a, b):
+    n = len(a)
+    ma, mb = sum(a) / n, sum(b) / n
+    sab = saa = sbb = 0.0
+    for x, y in zip(a, b):
+        dx, dy = x - ma, y - mb
+        sab += dx * dy
+        saa += dx * dx
+        sbb += dy * dy
+    return sab / (saa * sbb) ** .5 if saa and sbb else 0.0
+
+
+def _suggest(M, T, days=60, k=5):
+    """不在清單裡、但近 60 日走勢跟族群高度同步的股票（可能漏掉的成分股）。"""
+    S = M["S"]
+    cand = {}
+    for c, s in S.items():
+        if (_mean(s["val"][-20:]) or 0) < SUGGEST_LIQ:
+            continue
+        p = s["pct"][-days:]
+        if len(p) < days or sum(1 for x in p if x is None) > 5:
+            continue
+        cand[c] = [_clip(x) if x is not None else 0.0 for x in p]
+    for t in T:
+        idx = t["daily_full"][-days:]
+        if len(idx) < days:
+            continue
+        mine = set(t["codes"])
+        sc = []
+        for c, p in cand.items():
+            if c in mine:
+                continue
+            r = _corr(p, idx)
+            if r >= SUGGEST_CORR:
+                sc.append((r, c))
+        sc.sort(reverse=True)
+        t["suggest"] = [[c, M["names"].get(c, c), round(r, 2), round(S[c]["pct"][-1] or 0, 2)] for r, c in sc[:k]]
 
 
 def build(M, cfg):
@@ -234,6 +333,34 @@ def build(M, cfg):
     for t in T:
         for m in t["members"]:
             code_themes.setdefault(m[0], []).append(t["name"])
+    rs = rs_ratings(M)
+    for blk in (T, I):
+        for t in blk:
+            for m in t["members"]:
+                m.append(rs.get(m[0]))
+    _suggest(M, T)
+    # 主流族群裡的領頭股：前 8 名族群中 RS ≥ 80、離 60 日高點 10% 以內
+    leaders, seen = [], set()
+    for t in T[:8]:
+        for m in t["members"]:
+            c = m[0]
+            s = M["S"][c]
+            hi = max([x for x in s["c"][-60:] if x is not None] or [0])
+            if c in seen or (rs.get(c) or 0) < 80 or not hi or s["c"][-1] < hi * .9:
+                continue
+            seen.add(c)
+            leaders.append([c, m[1], m[2], rs[c], round((s["c"][-1] / hi - 1) * 100, 1), t["name"]])
+    leaders.sort(key=lambda x: -x[3])
+    # 清單外的強勢股：不在任何題材，RS ≥ 90，流動性夠
+    in_any = {c for t in T for c in t["codes"]}
+    outside = []
+    for c, r in rs.items():
+        s = M["S"][c]
+        if c in in_any or r < 90 or (_mean(s["val"][-20:]) or 0) < SUGGEST_LIQ:
+            continue
+        outside.append([c, M["names"].get(c, c), round(s["pct"][-1] or 0, 2), r,
+                        round(_ret(s["c"], 20) or 0, 1), M["ind"].get(c, "")])
+    outside.sort(key=lambda x: -x[3])
     hot = []
     for c, s in M["S"].items():
         p, v = s["pct"][-1], s["val"][-1] or 0
@@ -248,4 +375,5 @@ def build(M, cfg):
     return {"date": M["dates"][-1], "dates": M["dates"][-LOOKBACK:], "bench": bench,
             "themes": [_out(r) for r in T], "industries": [_out(r) for r in I],
             "hot": hot[:40], "hot_count": sorted(cnt.items(), key=lambda x: -x[1])[:12],
-            "code_themes": code_themes}
+            "code_themes": code_themes, "rs": rs, "leaders": leaders[:30], "outside": outside[:30],
+            "week": (M.get("week_dates") or [None])[-1], "weeks_n": len(M.get("week_dates") or [])}

@@ -353,10 +353,23 @@ function holdCard(h) {
     </div>
     <div class="tags">${(h.signals || []).map(t => `<span class="tag ${t.tone}">${esc(t.text)}</span>`).join('')}${themeChips(h.code)}</div></div>`;
 }
+function digestCard() {
+  const R = D.rotation; if (!R || !R.themes.length) return '';
+  const has = (t, x) => t.tags.some(g => g[1].startsWith(x));
+  const main = R.themes.filter(t => has(t, '主流')).slice(0, 4), fresh = R.themes.filter(t => has(t, '新面孔')).slice(0, 3);
+  const inflow = R.themes.filter(t => has(t, '法人買、融資減')).slice(0, 3), bigup = R.themes.filter(t => has(t, '大戶週增')).slice(0, 3);
+  const line = (label, arr) => arr.length ? `<div class="row" style="margin-top:6px;justify-content:flex-start;gap:6px;flex-wrap:wrap"><span class="muted small" style="min-width:64px">${label}</span>${arr.map(t => `<span class="tag tap ${cls(t.r1)}" onclick="openTheme('${esc(t.name)}')">${esc(t.name)} ${sgn(t.r1, 1)}%</span>`).join('')}</div>` : '';
+  const mine = D.holdings.filter(h => h.market !== 'US').map(h => {
+    const ts = ((R.code_themes || {})[h.code] || []).map(findTheme).filter(Boolean).sort((a, b) => a.rank - b.rank);
+    return ts.length || rsOf(h.code) != null ? `<span class="tag tap" onclick="openStock('${h.code}')">${esc(h.name)} RS ${rsOf(h.code) ?? '–'}${ts[0] ? '・' + esc(ts[0].name) + ' #' + ts[0].rank : ''}</span>` : '';
+  }).join('');
+  const body = line('主流', main) + line('新面孔', fresh) + line('法人買融資減', inflow) + line('大戶加碼', bigup);
+  return body || mine ? `<div class="card"><b>今日重點</b>${body}${mine ? `<div style="margin-top:8px"><span class="muted small">你的持股 </span>${mine}</div>` : ''}</div>` : '';
+}
 function holdView() {
   const held = new Set(D.holdings.map(h => h.code));
   const w = watch().filter(c => !held.has(c));
-  return breadthCard() + `<h2>持股</h2>` + (D.holdings.length ? D.holdings.map(holdCard).join('') : '<div class="card muted small">還沒有持股清單（GitHub 密鑰 TRACKER_HOLDINGS）。</div>')
+  return breadthCard() + digestCard() + `<h2>持股</h2>` + (D.holdings.length ? D.holdings.map(holdCard).join('') : '<div class="card muted small">還沒有持股清單（GitHub 密鑰 TRACKER_HOLDINGS）。</div>')
     + `<h2>自選股（存在這台手機）</h2><div class="card list">` + (w.length ? w.map(c => stockRow(c)).join('') : '<div class="muted small">在個股頁按「☆ 自選」就會出現在這裡。</div>') + '</div>'
     + `<div class="hint">點股票看完整分析。400張大戶＝集保 400 張以上持股比（週資料），法人單位：張。</div>`;
 }
@@ -370,7 +383,7 @@ function doSearch(q) {
   const box = $('#qres'); if (!q) { box.innerHTML = '<div class="muted small">輸入關鍵字</div>'; return; }
   const hits = (D.stocks || []).filter(r => r[0].startsWith(q) || r[1].toLowerCase().includes(q) || (r[2] || '').includes(q));
   hits.sort((a, b) => (b[0].startsWith(q) - a[0].startsWith(q)) || (b[5] || 0) - (a[5] || 0));
-  box.innerHTML = hits.length ? hits.slice(0, 60).map(r => stockRow(r[0], `${r[2] || ''}${r[5] != null ? '・成交值 ' + fmt(r[5]) + ' 億' : ''}`)).join('') : '<div class="muted small">找不到</div>';
+  box.innerHTML = hits.length ? hits.slice(0, 60).map(r => stockRow(r[0], `${r[2] || ''}${r[5] != null ? '・成交值 ' + fmt(r[5]) + ' 億' : ''}${rsOf(r[0]) != null ? '・RS ' + rsOf(r[0]) : ''}`)).join('') : '<div class="muted small">找不到</div>';
 }
 let rankSec = null;
 function rankView() {
@@ -384,7 +397,8 @@ function rankView() {
       <div class="more list">${l.rows.length ? l.rows.map(r => stockRow(r.code, r.m)).join('') : '<div class="muted small">今天沒有符合的股票</div>'}</div></div>`).join('') : '');
 }
 // ---------- 主流族群 (rotation) ----------
-let rotSeg = 'heat', heatBy = 'r1', curTheme = null, rotAll = false;
+let rotSeg = 'heat', heatBy = 'r1', flowBy = 'inst5', curTheme = null, rotAll = false;
+const rsOf = c => D.rotation && D.rotation.rs ? D.rotation.rs[c] : null;
 const findTheme = name => { const R = D.rotation; return R && (R.themes.find(t => t.name === name) || R.industries.find(t => t.name === name)); };
 function heatColor(v, span) {
   if (v == null) return '#2a2f38';
@@ -434,7 +448,7 @@ function themeRow(t) {
       <div class="px"><b class="${cls(t.r1)}">${sgn(t.r1)}%</b></div></div>
     <div class="row" style="margin-top:4px"><div class="bar" style="flex:1;margin:0 10px 0 0"><i style="width:${t.score}%;background:var(--accent)"></i></div><span class="small muted">強度 ${t.score}</span></div>
     <div class="row small" style="margin-top:2px"><span>5日 <span class="${cls(t.r5)}">${sgn(t.r5, 1)}%</span></span><span>vs大盤20日 <span class="${cls(t.rs20)}">${sgn(t.rs20, 1)}</span></span><span>上漲 ${t.up}/${t.n}</span>${spark(t.idx, t.bidx, 70, 22)}</div>
-    <div class="row small muted"><span>量能 ${fmt(t.vol_ratio, 1)} 倍</span><span>法人5日 <span class="${cls(t.inst5)}">${sgn(t.inst5, 1)} 億</span></span><span>榜上 ${t.top_days}/10 天</span></div>
+    <div class="row small muted"><span>量能 ${fmt(t.vol_ratio, 1)} 倍</span><span>外資 <span class="${cls(t.f5)}">${sgn(t.f5, 1)}</span>・投信 <span class="${cls(t.t5)}">${sgn(t.t5, 1)}</span> 億</span><span>榜上 ${t.top_days}/10</span></div>
     <div class="tags">${tagHtml(t.tags)}</div></div>`;
 }
 function rotGrid(list, R) {
@@ -448,7 +462,7 @@ function groupView() {
   const R = D.rotation;
   if (!R || !R.themes.length) return '<div class="card muted">還沒有族群資料。</div>';
   const top = R.themes.slice(0, 3), b = R.bench;
-  const segs = [['heat', '熱力圖'], ['rank', '強弱排行'], ['grid', '輪動'], ['hot', '大漲股'], ['ind', '產業']];
+  const segs = [['heat', '熱力圖'], ['rank', '強弱排行'], ['flow', '籌碼流向'], ['grid', '輪動'], ['lead', '領頭股'], ['hot', '大漲股'], ['ind', '產業']];
   let body = '';
   if (rotSeg === 'heat') {
     const by = heatBy;
@@ -459,6 +473,21 @@ function groupView() {
     const list = rotAll ? R.themes : R.themes.slice(0, 15);
     body = list.map(themeRow).join('') + (R.themes.length > 15 ? `<button class="star" style="width:100%;padding:8px" onclick="rotAll=!rotAll;render()">${rotAll ? '收起' : '看全部 ' + R.themes.length + ' 個族群'}</button>` : '')
       + `<div class="hint">強度＝今日、5 日、相對大盤 20 日、量能、法人 5 日、站上月線比例，在族群間排名後加權（0～100）。</div>`;
+  } else if (rotSeg === 'flow') {
+    const keys = [['inst5', '法人 5 日'], ['t5', '投信 5 日'], ['f20', '外資 20 日'], ['big_chg', '大戶週增'], ['m5', '融資減最多']];
+    const k = flowBy, list = R.themes.slice().sort((a, b) => k === 'm5' ? (a.m5 ?? 0) - (b.m5 ?? 0) : (b[k] ?? -1e9) - (a[k] ?? -1e9));
+    body = `<div class="chips" style="position:static">${keys.map(([x, l]) => `<button class="${k === x ? 'on' : ''}" onclick="flowBy='${x}';render()">${l}</button>`).join('')}</div>
+      <div class="card" style="padding:8px 6px"><table style="font-size:13px"><tr><th>族群</th><th>外資5日</th><th>投信5日</th><th>融資5日</th><th>大戶週</th></tr>
+      ${list.map(t => `<tr class="tap" onclick="openTheme('${esc(t.name)}')"><td>${esc(t.name)}</td><td class="${cls(t.f5)}">${sgn(t.f5, 1)}</td><td class="${cls(t.t5)}">${sgn(t.t5, 1)}</td>
+        <td class="${cls(-t.m5)}">${sgn(t.m5, 1)}</td><td class="${cls(t.big_chg)}">${t.big_chg == null ? '–' : sgn(t.big_chg)}</td></tr>`).join('')}</table></div>
+      <div class="hint">外資、投信、融資單位：億元（張數×收盤價）。融資減少標紅，代表散戶籌碼退出。大戶週＝集保 400 張以上持股比例的週變化（成員平均，百分點，${R.week || '–'}${R.weeks_n < 2 ? '，要累積兩週才有' : ''}）。</div>`;
+  } else if (rotSeg === 'lead') {
+    const row = x => `<div class="it" onclick="openStock('${x[0]}')"><div><span class="name" style="font-size:15px">${esc(x[1])}</span><span class="code">${x[0]}</span><div class="m">${esc(x[5])}</div></div>
+      <div class="px"><b>RS ${x[3]}</b><div class="small ${cls(x[2])}">${sgn(x[2])}%</div></div></div>`;
+    body = `<h2>主流族群裡的領頭股</h2><div class="card list">${R.leaders.length ? R.leaders.map(x => row([x[0], x[1], x[2], x[3], 0, x[5] + '・離 60 日高點 ' + sgn(x[4], 1) + '%'])).join('') : '<div class="muted small">今天沒有符合的股票</div>'}</div>
+      <div class="hint">前 8 名族群裡，RS ≥ 80 且離 60 日高點 10% 以內的股票。</div>
+      <h2>清單外的強勢股</h2><div class="card list">${R.outside.length ? R.outside.map(x => row([x[0], x[1], x[2], x[3], 0, (x[5] || '') + '・20 日 ' + sgn(x[4], 1) + '%'])).join('') : '<div class="muted small">沒有</div>'}</div>
+      <div class="hint">不在任何題材清單裡、RS ≥ 90、20 日均成交值 ≥ 1 億的股票。這裡常常是新題材剛冒出來的地方。RS＝相對強度 1～99，近 20／60／120 日漲幅加權後在全市場排名，99 最強。</div>`;
   } else if (rotSeg === 'grid') {
     body = rotGrid(R.themes.slice(0, rotAll ? 99 : 20), R) + (R.themes.length > 20 ? `<button class="star" style="width:100%;padding:8px;margin-top:8px" onclick="rotAll=!rotAll;render()">${rotAll ? '收起' : '看全部'}</button>` : '');
   } else if (rotSeg === 'hot') {
@@ -483,14 +512,19 @@ function themeView(t) {
     <div class="kv" style="margin-top:8px"><div><small>強度</small>${t.score}</div><div><small>5 日</small><span class="${cls(t.r5)}">${sgn(t.r5, 1)}%</span></div><div><small>20 日</small><span class="${cls(t.r20)}">${sgn(t.r20, 1)}%</span></div><div><small>vs大盤20日</small><span class="${cls(t.rs20)}">${sgn(t.rs20, 1)}</span></div>
       <div><small>上漲家數</small>${t.up}/${t.n}</div><div><small>站上月線</small>${fmt(t.above20 * 100, 0)}%</div><div><small>量能倍數</small>${fmt(t.vol_ratio, 1)}</div><div><small>資金占比</small>${fmt(t.share, 1)}% <span class="${cls(t.share_chg)}" style="font-size:11px">${sgn(t.share_chg, 1)}</span></div>
       <div><small>成交值</small>${fmt(t.value_e8, 0)} 億</div><div><small>法人今日</small><span class="${cls(t.inst1)}">${sgn(t.inst1, 1)}億</span></div><div><small>法人 5 日</small><span class="${cls(t.inst5)}">${sgn(t.inst5, 1)}億</span></div><div><small>榜上天數</small>${t.top_days}/10</div></div>
+    <div class="chart-t"><b>籌碼（億元）</b></div>
+    <div class="kv"><div><small>外資 5 日</small><span class="${cls(t.f5)}">${sgn(t.f5, 1)}</span></div><div><small>投信 5 日</small><span class="${cls(t.t5)}">${sgn(t.t5, 1)}</span></div><div><small>外資 20 日</small><span class="${cls(t.f20)}">${sgn(t.f20, 1)}</span></div><div><small>投信 20 日</small><span class="${cls(t.t20)}">${sgn(t.t20, 1)}</span></div>
+      <div><small>融資 5 日</small><span class="${cls(-t.m5)}">${sgn(t.m5, 1)}</span></div><div><small>大戶週變化</small><span class="${cls(t.big_chg)}">${t.big_chg == null ? '–' : sgn(t.big_chg) + '%'}</span></div><div><small>有大戶資料</small>${t.big_n}/${t.n} 檔</div><div><small>資料週</small>${(R.week || '–').slice(5)}</div></div>
     <div class="chart-t"><b>近 20 日走勢</b><span><i style="background:#ef4444"></i>族群</span><span><i style="background:#5b6472"></i>大盤</span></div>
     ${lineChart([{data: t.bidx, color: '#5b6472', w: 1.2}, {data: t.idx, color: '#ef4444'}], {h: 110, refs: [100]})}
     <div class="chart-t"><b>每日名次</b><span>${R.dates[0].slice(5)} ～ ${R.dates[R.dates.length - 1].slice(5)}</span></div>
     <table><tr>${ranks}</tr></table></div>
-  <div class="card"><table><tr><th>成分股</th><th>今日</th><th>5 日</th><th>成交值</th><th>法人</th></tr>
+  <div class="card"><table><tr><th>成分股</th><th>今日</th><th>5 日</th><th>成交值</th><th>法人</th><th>RS</th></tr>
     ${t.members.map(m => `<tr class="tap" onclick="openStock('${m[0]}')"><td>${esc(m[1])}${m[0] === lead ? ' <span class="tag up" style="font-size:10px">龍頭</span>' : ''}<div class="muted" style="font-size:11px">${m[0]}</div></td>
-      <td class="${cls(m[2])}">${sgn(m[2])}</td><td class="${cls(m[4])}">${sgn(m[4], 1)}</td><td>${fmt(m[3], 1)}億</td><td>${lots(m[5])}</td></tr>`).join('')}</table>
-    <div class="hint">法人＝外資＋投信今日買賣超（張）。龍頭＝今天上漲股裡成交值最大的一檔。</div></div>`;
+      <td class="${cls(m[2])}">${sgn(m[2])}</td><td class="${cls(m[4])}">${sgn(m[4], 1)}</td><td>${fmt(m[3], 1)}億</td><td>${lots(m[5])}</td><td>${m[6] ?? '–'}</td></tr>`).join('')}</table>
+    <div class="hint">法人＝外資＋投信今日買賣超（張）。龍頭＝今天上漲股裡成交值最大的一檔。RS＝相對強度 1～99。</div></div>
+  ${(t.suggest || []).length ? `<div class="card"><b>走勢很同步、但不在清單裡</b><div class="list">${t.suggest.map(x => `<div class="it" onclick="openStock('${x[0]}')"><div><span class="name" style="font-size:15px">${esc(x[1])}</span><span class="code">${x[0]}</span><div class="m">近 60 日同步度 ${fmt(x[2])}</div></div><div class="px ${cls(x[3])}">${sgn(x[3])}%</div></div>`).join('')}</div>
+    <div class="hint">可能也屬於這個族群，或是市場把它當同一題材在炒。要加進清單可以改 config.json 的 themes。</div></div>` : ''}`;
 }
 function openTheme(name, push = true) {
   curTheme = name; curStock = null;
@@ -553,6 +587,7 @@ function stockView(s) {
     <div class="row" style="margin-top:6px"><span class="muted small">${s.dates[ci] || ''} 收盤</span><span class="px"><b style="font-size:22px">${fmt(cl)}</b> <span class="${cls(pct)}">${sgn(cl - prev)}（${sgn(pct)}%）</span></span></div>
     <div class="kv" style="margin-top:8px"><div><small>開</small>${fmt(s.o[ci])}</div><div><small>高</small>${fmt(s.h[ci])}</div><div><small>低</small>${fmt(s.l[ci])}</div><div><small>量（張）</small>${fmt(s.v[ci], 0)}</div></div>
     <div class="tags">${readout(s)}</div>
+    ${rsOf(s.code) != null ? `<div class="tags"><span class="tag ${rsOf(s.code) >= 80 ? 'up' : rsOf(s.code) <= 20 ? 'down' : ''}">RS ${rsOf(s.code)}（相對強度，99 最強）</span></div>` : ''}
     ${themeChips(s.code) ? `<div class="tags"><span class="muted small">所屬族群 </span>${themeChips(s.code)}</div>` : ''}</div>
 
   <div class="card"><div class="chart-t"><b>K 線</b><span class="seg">${[60, 120].map(r => `<button class="${range === r ? 'on' : ''}" onclick="range=${r};render()">${r} 日</button>`).join('')}</span></div>
