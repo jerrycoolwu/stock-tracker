@@ -223,7 +223,7 @@ def step_news(con, cfg, log):
     con.execute("DELETE FROM news_tag WHERE id IN (SELECT id FROM news WHERE ts < ?)", (cut,))
     con.execute("DELETE FROM news WHERE ts < ?", (cut,))
     con.execute("DELETE FROM news_count WHERE date < ?",
-                ((dt.date.today() - dt.timedelta(days=40)).isoformat(),))
+                ((dt.date.fromisoformat(_today()) - dt.timedelta(days=40)).isoformat(),))
     con.commit()
     log(f"新聞：成功 {ok} 組，失敗 {bad} 組")
     if not ok or bad > ok:
@@ -241,7 +241,7 @@ def step_mops(con, cfg, log):
             continue
         con.executemany("INSERT OR IGNORE INTO mops VALUES (:date,:time,:code,:name,:subj)", rows)
         got += 1
-    con.execute("DELETE FROM mops WHERE date < ?", ((dt.date.today() - dt.timedelta(days=60)).isoformat(),))
+    con.execute("DELETE FROM mops WHERE date < ?", ((dt.date.fromisoformat(_today()) - dt.timedelta(days=60)).isoformat(),))
     con.commit()
     if not got:
         raise net.FetchError("重大訊息兩個市場都失敗")
@@ -335,7 +335,7 @@ def build(con, cfg, M, rot):
     stocks = {c: [item[i][:4] for i in sorted(ids, key=lambda i: -item[i][3])[:6]] for c, ids in stocks.items() if ids}
     market = [item[i][:4] + [item[i][4]] for i in tags.get("mkt", [])[:15]]
     # 重大訊息：近 10 天
-    since = (dt.date.today() - dt.timedelta(days=10)).isoformat()
+    since = (dt.date.fromisoformat(_today()) - dt.timedelta(days=10)).isoformat()
     mops, recent = {}, []
     mrows = con.execute("SELECT date, time, code, name, subj FROM mops WHERE date >= ? ORDER BY date DESC, time DESC",
                         (since,)).fetchall()
