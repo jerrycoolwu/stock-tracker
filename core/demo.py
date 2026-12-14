@@ -103,7 +103,7 @@ def build(con, cfg):
                                "short_chg": 0}}))
             fin = nf
             sb = max(0, sb + rng.gauss(0, 200))
-            sl.append((d, {c: {"bal": round(sb), "sell": 0, "ret": 0}}))
+            sl.append((d, {c: {"bal": round(sb), "sell": round(rng.uniform(0, 400)), "ret": 0}}))
         for d, r in q:
             db.save_quotes(con, d.isoformat(), [r])
         for d, r in ins[-60:]:

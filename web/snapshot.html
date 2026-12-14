@@ -582,6 +582,21 @@ function holdCard(h) {
 }
 let LIVE = null, LIVE_MSG = '';
 const watchOf = c => ((D.watch || {}).items || {})[c] || [];
+const ksigOf = c => ((D.watch || {}).ksig || {})[c] || [];
+function kSignalCard() {
+  const tw = D.holdings.filter(h => h.market !== 'US');
+  if (!D.watch || !('ksig' in D.watch) || !tw.length) return '';
+  const row = (h, xs, tone) => `<div class="hrow tap" style="grid-template-columns:minmax(0,1fr)" onclick="openStock('${h.code}')"><div><div class="nm">${esc(h.name)} <span class="code">${esc(h.code)}</span></div>
+    <div class="tags" style="margin-top:3px">${xs.map(x => `<span class="tag ${tone}">${esc(x[1])}</span>`).join('')}</div></div></div>`;
+  const ups = tw.map(h => [h, ksigOf(h.code).filter(x => x[0] === 'up')]).filter(r => r[1].length);
+  const dns = tw.map(h => [h, ksigOf(h.code).filter(x => x[0] === 'down')]).filter(r => r[1].length);
+  const date = (D.watch.date || '').slice(5).replace('-', '/');
+  if (!ups.length && !dns.length) return `<div class="card"><div class="row"><b>K 線提醒</b><span class="muted small">${date} 盤後</span></div><div class="muted small" style="margin-top:4px">持股最近兩天沒有出現反轉型態或突破、轉弱的訊號。</div></div>`;
+  return `<div class="card"><div class="row"><b>K 線提醒</b><span class="muted small">${date} 盤後・點股票看 K 線</span></div>
+    ${ups.length ? `<div class="muted small" style="margin-top:8px">偏多、準備上漲</div>${ups.map(([h, xs]) => row(h, xs, 'up')).join('')}` : ''}
+    ${dns.length ? `<div class="muted small" style="margin-top:8px">要注意</div>${dns.map(([h, xs]) => row(h, xs, 'down')).join('')}` : ''}
+    <div class="hint" style="text-align:left">看最近兩個交易日：反轉型態（晨星、黃昏之星、吞噬、錘子、島狀反轉等）、接近或突破 60 日高點、均線排列、回測月線季線、KD 交叉、MACD 翻色。只是圖形訊號，不代表一定會漲跌。</div></div>`;
+}
 const tpeToday = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 function liveFor(h) {
   const q = LIVE && LIVE.hold && LIVE.hold[h.code];
@@ -881,7 +896,7 @@ function holdView() {
   const held = new Set(D.holdings.map(h => h.code));
   const w = watch().filter(c => !held.has(c)), hs = sortedHoldings();
   const list = !D.holdings.length ? '' : holdDetail ? hs.map(holdCard).join('') : `<div class="card">${hs.map(holdRow).join('')}</div>`;
-  return heroCard() + (holdDetail ? watchCard() : '')
+  return heroCard() + kSignalCard() + (holdDetail ? watchCard() : '')
     + `<div class="sec"><h2>持股</h2><span><button class="ghost" onclick="posEdit=!posEdit;render()">成本</button> <button class="ghost" onclick="holdDetail=!holdDetail;LS.set('holdDetail',holdDetail);render()">${holdDetail ? '精簡' : '詳細'}</button></span></div>`
     + (D.holdings.length > 1 ? `<div style="margin:0 2px 8px">${sortSeg()}</div>` : '')
     + (posEdit ? posEditor() : '') + list
@@ -1216,7 +1231,7 @@ function dayInfo(s, d, floating) {
     cell('MA5', fmt(at(I.ma5, pi))), cell('MA20', fmt(at(I.ma20, pi))), cell('MA60', fmt(at(I.ma60, pi))),
     cell('K／D', `${fmt(at(I.K, pi), 0)}／${fmt(at(I.D, pi), 0)}`), cell('RSI', fmt(at(I.R, pi), 0)), cell('MACD 柱', `<span class="${cls(at(I.hist, pi))}">${sgn(at(I.hist, pi))}</span>`)];
   if (fi >= 0) rows.push(cell('外資', lots(at(s.f, fi))), cell('投信', lots(at(s.t, fi))), cell('自營', lots(at(s.d, fi))),
-    cell('融資', `${fmt(at(s.mf, fi), 0)} ${lots(dl(s.mf, fi))}`), cell('融券', `${fmt(at(s.ms, fi), 0)} ${lots(dl(s.ms, fi))}`), cell('借券', at(s.sb, fi) == null ? '–' : `${fmt(at(s.sb, fi), 0)} ${lots(dl(s.sb, fi))}`));
+    cell('融資', `${fmt(at(s.mf, fi), 0)} ${lots(dl(s.mf, fi))}`), cell('融券', `${fmt(at(s.ms, fi), 0)} ${lots(dl(s.ms, fi))}`), cell('借券餘額', at(s.sb, fi) == null ? '–' : `${fmt(at(s.sb, fi), 0)} ${lots(dl(s.sb, fi))}`), cell('借券賣出', at(s.ss, fi) == null ? '–' : fmt(at(s.ss, fi), 0)));
   if (wl) rows.push(cell(`大戶（${wl[0].slice(5)}）`, `${fmt(wl[1])}% <span class="${cls(wp ? wl[1] - wp[1] : 0)}">${wp ? sgn(wl[1] - wp[1]) : ''}</span>`));
   if (P && P.cost && c != null && !P.us) rows.push(cell('對成本', `<span class="${cls(c - P.cost)}">${sgn((c / P.cost - 1) * 100, 1)}%</span>`));
   const last = pi === s.dates.length - 1, first = pi <= 0;
@@ -1234,11 +1249,11 @@ function dailyCard(s) {
     const d = s.dates[i], fi = fd.indexOf(d), c = s.c[i], pc = i > 0 ? s.c[i - 1] : null, pct = c != null && pc ? (c / pc - 1) * 100 : null;
     const mfd = fi > 0 && s.mf && s.mf[fi] != null && s.mf[fi - 1] != null ? s.mf[fi] - s.mf[fi - 1] : null;
     rows += `<tr class="tap" data-d="${d}" onclick="pickDate('${d}');document.getElementById('kday').scrollIntoView({block:'center',behavior:'smooth'})"><td>${d.slice(5).replace('-', '/')}</td><td class="${cls(pct)}">${fmt(c)}</td><td class="${cls(pct)}">${sgn(pct)}</td><td>${fmt(s.v[i], 0)}</td>
-      <td>${fi >= 0 ? lots(s.f[fi]) : '–'}</td><td>${fi >= 0 ? lots(s.t[fi]) : '–'}</td><td>${lots(mfd)}</td></tr>`;
+      <td>${fi >= 0 ? lots(s.f[fi]) : '–'}</td><td>${fi >= 0 ? lots(s.t[fi]) : '–'}</td><td>${lots(mfd)}</td><td>${fi >= 0 && s.ss && s.ss[fi] != null ? fmt(s.ss[fi], 0) : '–'}</td></tr>`;
   }
   const more = s.c.length > 20 ? `<button class="ghost" style="margin-top:8px" onclick="event.stopPropagation();dailyN=${dailyN > 20 ? 20 : 60};render()">${dailyN > 20 ? '只看 20 天' : '看 60 天'}</button>` : '';
-  return fold('daily', '每日明細', `近 ${n} 天`, `<div style="overflow-x:auto"><table style="font-size:12px"><tr><th>日期</th><th>收盤</th><th>漲跌%</th><th>量</th><th>外資</th><th>投信</th><th>融資</th></tr>${rows}</table></div>${more}
-    <div class="hint" style="text-align:left">外資、投信、融資的單位是張，融資是當天增減。點任一列，上面的「當日數值」就會換成那一天。</div>`, true);
+  return fold('daily', '每日明細', `近 ${n} 天`, `<div style="overflow-x:auto"><table style="font-size:12px"><tr><th>日期</th><th>收盤</th><th>漲跌%</th><th>量</th><th>外資</th><th>投信</th><th>融資</th><th>借券賣</th></tr>${rows}</table></div>${more}
+    <div class="hint" style="text-align:left">外資、投信、融資、借券賣出的單位都是張，融資是當天增減，借券賣是當天借券賣出張數（只有上市股票）。點任一列，上面的「當日數值」就會換成那一天。</div>`, true);
 }
 function stockView(s) {
   const n = s.c.length, from = Math.max(0, n - range);
@@ -1301,7 +1316,8 @@ function stockView(s) {
     <div class="chart-t"><span><i style="background:#ef4444"></i>融資餘額</span><span><i style="background:#22c55e"></i>融券餘額</span></div>
     ${lineChart([{data: s.mf || [], color: '#ef4444'}], {h: 70, d: 0, ax: `f,0,${(s.mf || []).length},l`})}
     ${lineChart([{data: s.ms || [], color: '#22c55e'}], {h: 50, d: 0, ax: `f,0,${(s.ms || []).length},l`})}
-    ${(s.sb || []).some(v => v != null) ? `<div class="chart-t"><b>借券賣出餘額（張）</b><span>${fmt(sb, 0)}</span><span class="${cls(dsb)}">${sgn(dsb, 0)}</span></div>${lineChart([{data: s.sb, color: '#f59e0b'}], {h: 60, d: 0, ax: `f,0,${s.sb.length},l`})}` : '<div class="muted small">借券賣出資料只有上市股票。</div>'}`)}`;
+    ${(s.sb || []).some(v => v != null) ? `<div class="chart-t"><b>借券賣出餘額（張）</b><span>${fmt(sb, 0)}</span><span class="${cls(dsb)}">${sgn(dsb, 0)}</span></div>${lineChart([{data: s.sb, color: '#f59e0b'}], {h: 60, d: 0, ax: `f,0,${s.sb.length},l`})}
+    ${(s.ss || []).some(v => v) ? `<div class="chart-t"><b>每天借券賣出（張）</b><span>最新 ${fmt(lastNum(s.ss)[0], 0)}</span><span>5 日 ${fmt(sum(s.ss.slice(-5)), 0)}</span><span>20 日 ${fmt(sum(s.ss.slice(-20)), 0)}</span></div>${barsChart([s.ss.map(v => v == null ? null : -v)], ['#22c55e'], 60, `f,0,${s.ss.length},b`)}` : ''}` : '<div class="muted small">借券賣出資料只有上市股票。</div>'}`)}`;
 }
 function toggleWatch(code) {
   let w = watch(); w = w.includes(code) ? w.filter(c => c !== code) : [code, ...w]; LS.set('watch', w); render();

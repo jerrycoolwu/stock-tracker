@@ -133,7 +133,7 @@ def load(con):
     fi = {d: i for i, d in enumerate(fdates)}
     m = len(fdates)
     for s in S.values():
-        for k in ("f", "t", "d", "mf", "ms", "sb"):
+        for k in ("f", "t", "d", "mf", "ms", "sb", "ss"):
             s[k] = [None] * m
     for r in con.execute("SELECT date, code, foreign_net, trust_net, dealer_net FROM inst WHERE date >= ?",
                          (fdates[0],)):
@@ -146,10 +146,11 @@ def load(con):
         if s is not None and r[0] in fi:
             i = fi[r[0]]
             s["mf"][i], s["ms"][i] = r[2], r[3]
-    for r in con.execute("SELECT date, code, bal FROM sbl WHERE date >= ?", (fdates[0],)):
+    for r in con.execute("SELECT date, code, bal, sell FROM sbl WHERE date >= ?", (fdates[0],)):
         s = S.get(r[1])
         if s is not None and r[0] in fi:
             s["sb"][fi[r[0]]] = round(r[2])
+            s["ss"][fi[r[0]]] = round(r[3] or 0)
     qd = con.execute("SELECT max(date) FROM qfii").fetchone()[0]
     qf = {r[0]: r[1] for r in con.execute("SELECT code, pct FROM qfii WHERE date=?", (qd,))} if qd else {}
     wk = defaultdict(list)
@@ -174,7 +175,7 @@ def stock_pack(M, code):
     return {"code": code, "name": M["names"].get(code, code), "market": M["mkt"].get(code),
             "industry": M["ind"].get(code, ""), "dates": M["dates"], "fdates": M["fdates"],
             "o": _r2(s["o"]), "h": _r2(s["h"]), "l": _r2(s["l"]), "c": _r2(s["c"]), "v": s["v"],
-            "f": s["f"], "t": s["t"], "d": s["d"], "mf": s["mf"], "ms": s["ms"], "sb": s["sb"],
+            "f": s["f"], "t": s["t"], "d": s["d"], "mf": s["mf"], "ms": s["ms"], "sb": s["sb"], "ss": s.get("ss"),
             "qfii": M["qfii"].get(code), "qfii_date": M["qfii_date"], "w": M["weeks"].get(code, [])}
 
 

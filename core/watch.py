@@ -5,6 +5,9 @@ what to do. This is information, not investment advice.
 """
 
 
+from . import ksignal  # noqa: E402
+
+
 def _vals(xs):
     return [x for x in xs if x is not None]
 
@@ -120,19 +123,26 @@ def build(M, holdings, news_data=None):
     mops, rev = nw.get("mops") or {}, nw.get("revenue") or {}
     dates = M["dates"]
     today = dates[-3] if len(dates) >= 3 else dates[0]  # 重大訊息：最近 3 個交易日
-    items, moves = {}, []
+    items, moves, ksig = {}, [], {}
     for h in holdings:
         if h.get("market") == "US":
             continue
         code = h["code"]
         items[code] = items_for(M, code, mops.get(code), rev.get(code), today)
         s = M["S"].get(code) or M.get("E", {}).get(code)
+        if s:
+            try:
+                sig = ksignal.signals(s, dates)
+            except Exception:  # noqa: BLE001 - one bad series must not hide the rest
+                sig = []
+            if sig:
+                ksig[code] = sig
         if s and s["pct"] and s["pct"][-1] is not None:
             moves.append((s["pct"][-1], code))
     if not moves:
-        return {"date": dates[-1], "items": items}
+        return {"date": dates[-1], "items": items, "ksig": ksig}
     moves.sort()
-    return {"date": dates[-1], "items": items,
+    return {"date": dates[-1], "items": items, "ksig": ksig,
             "up": sum(1 for p, _ in moves if p > 0), "down": sum(1 for p, _ in moves if p < 0),
             "flat": sum(1 for p, _ in moves if p == 0), "avg": round(sum(p for p, _ in moves) / len(moves), 2),
             "best": [moves[-1][1], round(moves[-1][0], 2)], "worst": [moves[0][1], round(moves[0][0], 2)]}

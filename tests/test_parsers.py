@@ -424,3 +424,32 @@ class ExDividend(unittest.TestCase):
         con.execute("INSERT INTO exdiv VALUES ('2099-01-05','2317','鴻海','息',5.3,NULL)")
         con.execute("INSERT INTO exdiv VALUES ('2000-01-05','2330','台積電','息',4.0,NULL)")
         self.assertEqual(news.exdiv_list(con), [["2099-01-05", "2317", "鴻海", "息", 5.3, None]])
+
+
+class KSignal(unittest.TestCase):
+    @staticmethod
+    def _rows(tail, start=100, step=-1.5):
+        rows, p = [], start
+        for _ in range(30):
+            rows.append([p, p + 1, p - 2, p - 1.5] if step < 0 else [p, p + 2, p - 1, p + 1.5])
+            p += step
+        return rows + [[a + p - start + 100 for a in r] for r in tail]
+
+    def test_morning_star(self):
+        from core import ksignal
+        p = 55.0
+        rows = self._rows([])
+        rows += [[p, p + 0.5, p - 6, p - 5.5], [p - 7, p - 6.5, p - 7.8, p - 7.2], [p - 6.8, p - 1.5, p - 7, p - 2]]
+        o, h, l, c = ([r[k] for r in rows] for k in range(4))
+        self.assertIn("morning", ksignal.patterns(o, h, l, c)[-1])
+
+    def test_signals_text(self):
+        from core import ksignal
+        p = 55.0
+        rows = self._rows([])
+        rows += [[p, p + 0.5, p - 6, p - 5.5], [p - 7, p - 6.5, p - 7.8, p - 7.2], [p - 6.8, p - 1.5, p - 7, p - 2]]
+        s = {k: [r[n] for r in rows] for n, k in enumerate("ohlc")}
+        s["v"] = [1000] * len(rows)
+        dates = [f"2026-01-{i + 1:02d}" if i < 31 else f"2026-02-{i - 30:02d}" for i in range(len(rows))]
+        sig = ksignal.signals(s, dates)
+        self.assertTrue(any(t == "up" and "晨星" in x for t, x in sig), sig)
