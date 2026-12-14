@@ -113,6 +113,8 @@ if os.environ.get("PROBE_SET") == "news2":
     show_swagger("tpex_swagger", "https://www.tpex.org.tw/openapi/swagger.json")
     show_swagger("twse_swagger", "https://openapi.twse.com.tw/v1/swagger.json")
     show("twse_revenue", "https://openapi.twse.com.tw/v1/opendata/t187ap05_L")
+    show("tpex_material", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap04_O")
+    show("tpex_revenue", "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O")
     sys.exit(0)
 
 if os.environ.get("PROBE_SET") == "news":
