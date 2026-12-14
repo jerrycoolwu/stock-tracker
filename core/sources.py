@@ -9,12 +9,13 @@ Sources (all free, no sign-in):
   TWSE / TPEx 每日收盤行情 + 公司產業別 (daily, after close)
   TWSE  類股指數 MI_INDEX (daily, after close)
   TWSE  MIS 即時報價 getStockInfo (intraday, a few seconds delay)
-  Stooq 美股日線 (SIMO, daily)
+  Yahoo 公開日線圖資料：美股日線（有 Alpha Vantage 金鑰時優先用它）
 """
 import csv
 import datetime as dt
 import io
 import os
+import urllib.parse
 import time
 
 from . import net
@@ -345,31 +346,53 @@ def fetch_mis(codes, market_of, batch=20):
     return out
 
 
-# ------------------------------------------------- 美股 (Stooq)
-STOOQ = "https://stooq.com/q/d/l/"
+# ------------------------------------------------- 美股
 
 
-def parse_stooq(text):
-    rows = []
-    for r in csv.DictReader(io.StringIO(text)):
-        c = num(r.get("Close"))
+
+YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart/"
+
+
+def parse_yahoo_chart(js):
+    """Daily bars from Yahoo's public chart JSON. Dates are the exchange's own
+    calendar day (timestamp + gmtoffset)."""
+    res = ((js or {}).get("chart") or {}).get("result") or []
+    if not res:
+        return []
+    r = res[0]
+    off = (r.get("meta") or {}).get("gmtoffset") or 0
+    q = (((r.get("indicators") or {}).get("quote")) or [{}])[0]
+    closes, vols = q.get("close") or [], q.get("volume") or []
+    rows = {}
+    for i, t in enumerate(r.get("timestamp") or []):
+        c = closes[i] if i < len(closes) else None
         if c is None:
             continue
-        rows.append({"date": r.get("Date"), "close": c, "volume": num(r.get("Volume")) or 0})
-    return rows
+        d = dt.datetime.fromtimestamp(t + off, dt.timezone.utc).date().isoformat()
+        rows[d] = {"date": d, "close": round(float(c), 4),
+                   "volume": float(vols[i] or 0) if i < len(vols) and vols[i] is not None else 0.0}
+    return [rows[d] for d in sorted(rows)]
+
+
+def fetch_us_yahoo(symbol):
+    sym = symbol.upper().replace(".", "-")  # BRK.B -> BRK-B
+    js = net.get_json(YAHOO_CHART + urllib.parse.quote(sym), {"range": "6mo", "interval": "1d"})
+    rows = parse_yahoo_chart(js)
+    if not rows:
+        raise net.FetchError("Yahoo 沒有這檔美股的日線")
+    return rows[-120:]
 
 
 def fetch_us_daily(symbol):
+    """Alpha Vantage when a key is set, otherwise Yahoo's public chart data,
+    which needs no key. Stooq is no longer used: it now serves a browser check."""
     key = os.environ.get("ALPHAVANTAGE_KEY", "").strip()
     if key:
-        return fetch_us_alphav(symbol, key)
-    text = net.get_text(STOOQ, {"s": symbol.lower() + ".us", "i": "d"})
-    if "<html" in text[:200].lower():
-        raise net.FetchError("Stooq 改成要瀏覽器驗證，程式不能用；請設定 ALPHAVANTAGE_KEY")
-    rows = parse_stooq(text)
-    if not rows:
-        raise net.FetchError(f"Stooq 沒有 {symbol} 的資料")
-    return rows[-120:]
+        try:
+            return fetch_us_alphav(symbol, key)
+        except net.FetchError:
+            pass
+    return fetch_us_yahoo(symbol)
 
 
 def trading_days_back(n, today=None):

@@ -110,16 +110,34 @@ def _migrate_inst_days(con):
     con.commit()
 
 
+def refetch_for_etfs(con, kind, table, days, log):
+    """Days stored before ETFs were tracked have no ETF rows. Clear the recent
+    day marks once so those days are fetched again with ETFs included."""
+    flag = f"etf_refetch_{kind}"
+    if db.get_meta(con, flag):
+        return
+    has = con.execute(f"SELECT 1 FROM {table} WHERE code LIKE '00%' LIMIT 1").fetchone()
+    if not has:
+        since = (now_tpe().date() - dt.timedelta(days=days)).isoformat()
+        n = con.execute("DELETE FROM days WHERE kind=? AND date>=?", (kind, since)).rowcount
+        log(f"{kind}：重抓最近 {days} 天（{n} 筆）以補上 ETF")
+    db.set_meta(con, flag, "1")
+    con.commit()
+
+
 def step_quotes(con, cfg, log):
     want = cfg.get("history", {}).get("quote_days", 120)
+    refetch_for_etfs(con, "quotes", "quotes", 90, log)
+    # TWSE and TPEx publish the day's closing table soon after 14:00.
     backfill(con, "quotes", want,
              [("tse", sources.fetch_twse_day), ("otc", sources.fetch_tpex_day)],
-             db.save_quotes, log, ready=(14, 45))
+             db.save_quotes, log, ready=(14, 0))
 
 
 def step_inst(con, cfg, log):
     _migrate_inst_days(con)
     want = cfg.get("history", {}).get("inst_days", cfg["institutional"]["backfill_days"])
+    refetch_for_etfs(con, "inst", "inst", 30, log)
     backfill(con, "inst", want,
              [("tse", sources.fetch_twse_inst), ("otc", sources.fetch_tpex_inst)],
              db.save_inst, log, ready=(15, 30))
@@ -168,12 +186,22 @@ class Skip(Exception):
 
 def step_us(con, cfg, log):
     syms = us_codes(cfg)
-    if syms and not os.environ.get("ALPHAVANTAGE_KEY", "").strip():
-        raise Skip("沒有設定 ALPHAVANTAGE_KEY")
+    if not syms:
+        raise Skip("沒有美股持股")
+    ok, bad, latest = 0, 0, []
     for sym in syms:
-        rows = sources.fetch_us_daily(sym)
+        try:
+            rows = sources.fetch_us_daily(sym)
+        except net.FetchError:
+            bad += 1
+            continue
         db.save_us(con, sym, rows)
-        log(f"{sym}：{len(rows)} 天日線，最新 {rows[-1]['date']}")
+        ok += 1
+        latest.append(rows[-1]["date"])
+    # Symbols stay out of the public log; only counts and dates are printed.
+    log(f"美股：{ok} 檔有日線，{bad} 檔沒抓到，最新 {max(latest) if latest else '無'}")
+    if bad:
+        raise net.FetchError(f"{bad} 檔美股沒抓到日線")
 
 
 STEPS = [("收盤行情", step_quotes), ("三大法人", step_inst), ("產業與類股指數", step_industry),

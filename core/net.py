@@ -13,6 +13,7 @@ HOST_GAP = {
     "www.twse.com.tw": 3.2,
     "www.tpex.org.tw": 3.0,
     "mis.twse.com.tw": 2.5,
+    "query1.finance.yahoo.com": 1.5,
 }
 _last_hit = {}
 

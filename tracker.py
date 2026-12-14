@@ -22,7 +22,7 @@ from core import db, net, server, sources, update  # noqa: E402
 
 
 def parse_holdings(text):
-    """'8299,6770,SIMO:US' or a JSON list -> holdings list."""
+    """'2330,2317,AAPL:US' or a JSON list -> holdings list."""
     text = text.strip()
     if text.startswith("["):
         return json.loads(text)

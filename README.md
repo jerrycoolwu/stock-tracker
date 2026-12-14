@@ -59,9 +59,9 @@ python tracker.py           # 啟動，然後打開 http://127.0.0.1:8765
 
 需要的設定（repo 的 Settings）：
 - Secrets and variables → Actions → **Secrets**：`TRACKER_SNAPSHOT_PASSWORD`＝頁面密碼（只有你知道）。沒設的話不會產生頁面。
-- Secrets and variables → Actions → **Secrets**：`TRACKER_HOLDINGS`＝持股，例如 `8299,6770,8261,6719,6435,8081,SIMO:US`。一定要放 Secrets，不要放 Variables：公開 repo 的執行紀錄是公開的，Variables 的值會被印出來，Secrets 會被遮住。
+- Secrets and variables → Actions → **Secrets**：`TRACKER_HOLDINGS`＝持股，例如 `2330,2317,0050,AAPL:US`。一定要放 Secrets，不要放 Variables：公開 repo 的執行紀錄是公開的，Variables 的值會被印出來，Secrets 會被遮住。
 - Pages → Build and deployment → Source 選 **GitHub Actions**。
-- （可選）Secrets：`ALPHAVANTAGE_KEY`＝Alpha Vantage 免費金鑰，用來抓 SIMO 等美股收盤價。要你自己到 alphavantage.co 申請；沒設的話美股這一步會略過，其他照常。
+- （可選）Secrets：`ALPHAVANTAGE_KEY`＝Alpha Vantage 免費金鑰。不設也可以：美股收盤價預設用 Yahoo 公開的日線資料，不需要金鑰。
 
 公開 repo 裡別人看得到的：程式碼、族群清單、Actions 執行紀錄（只印每個步驟成功或失敗和資料筆數，不印股票代號）、加密的歷史檔，以及一個要密碼的頁面。持股清單和密碼不在公開內容裡。
 
@@ -120,7 +120,7 @@ RS（相對強度）：0.4×20 日＋0.3×60 日＋0.3×120 日漲幅，在 20 �
 | 產業新聞 | 每個族群近 2 天的新聞標題（只存標題、來源、時間、連結），持股近 7 天新聞；標題提到的股票會連到個股頁 | Google 新聞 RSS（搜尋字詞在 `core/news.py` 的 `DEFAULT_Q`，可在 config.json 加 `news_queries` 覆寫）、Yahoo 股市 RSS | 每次盤後更新時抓 |
 | 重大訊息 | 上市櫃公司每日重大訊息主旨，保留 60 天 | 證交所、櫃買中心 OpenAPI | 每次盤後更新 |
 | 月營收 | 每家最新一個月營收與增減，存滿 6 個月後可判斷營收創新高 | 證交所、櫃買中心 OpenAPI 每月營業收入彙總表 | 每月 10 日前 |
-| SIMO 等美股 | 日線收盤 | Alpha Vantage（需自己的免費金鑰）。原本用的 Stooq 現在要求瀏覽器驗證，程式不會去繞過 | 每日 |
+| 美股持股 | 日線收盤 | Yahoo 公開日線資料（免金鑰）；有設 Alpha Vantage 金鑰時優先用它。Stooq 現在要求瀏覽器驗證，程式不會去繞過 | 每日 |
 
 分點券商（哪家券商分點在買賣）沒有放：證交所買賣日報表要輸入驗證碼，不自動抓。
 
@@ -151,5 +151,5 @@ data/tracker.db   累積的歷史資料（SQLite）
 1. **趨勢追蹤**：大戶比連續增減週數、法人成本區（用法人買超日的收盤價加權）、價量與籌碼背離標記、週線級別的大戶比對股價走勢圖。
 2. **大戶進場提醒**：把訊號門檻寫進 `config.json` 當規則（例如「400 張大戶週增 ≥ 0.5%」「投信連買 ≥ 3 日且 5 日買超 ≥ 股本 0.3%」「盤中族群平均漲幅 ≥ 3% 且持股落後」），符合就推播到 Telegram 或 Email。盤中大單需要逐筆資料，接你的 Shioaji 後才做得到。
 3. **分點券商追蹤**：證交所買賣日報表有驗證碼，不適合自動抓；可行做法是付費資料源，或用你自己的券商 API。
-4. **SIMO 機構持股**：SEC 13F 季報（每季一次，延遲約 45 天）。
+4. **美股機構持股**：SEC 13F 季報（每季一次，延遲約 45 天）。
 5. **集保歷史回補**：手動匯入過去的股權分散 CSV，讓大戶趨勢一開始就有長期資料。

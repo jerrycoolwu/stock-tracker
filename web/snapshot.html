@@ -340,7 +340,7 @@ function holdCard(h) {
     return `<div class="card tap" onclick="this.classList.toggle('open')">
       <div class="row"><div><span class="name">${esc(h.name)}</span><span class="code">${h.code}</span></div>
       <div class="px"><b>${fmt(h.price)}</b> <span class="${cls(h.pct)}">${sgn(h.pct)}%</span></div></div>
-      <div class="muted small" style="margin-top:4px">${h.price_date ? '美股收盤 ' + h.price_date : '美股價格需要設定 Alpha Vantage 金鑰（見說明）'}</div>
+      <div class="muted small" style="margin-top:4px">${h.price_date ? '美股收盤 ' + h.price_date : '這次沒抓到美股價格，下次更新會再試'}</div>
       <div class="more">${lineChart([{data: (h.us || []).map(x => x.close), color: '#60a5fa'}])}</div></div>`;
   }
   const b = h.bh || [], last = b[b.length - 1], prev = b[b.length - 2], s = h.inst_sum || {};

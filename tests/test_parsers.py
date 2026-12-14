@@ -335,3 +335,34 @@ class News(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UsYahoo(unittest.TestCase):
+    def test_chart(self):
+        from core import sources
+        js = {"chart": {"result": [{"meta": {"gmtoffset": -18000},
+                                    "timestamp": [1765549800, 1765809000, 1765895400],
+                                    "indicators": {"quote": [{"close": [10.5, None, 11.25],
+                                                              "volume": [100, 50, None]}]}}]}}
+        rows = sources.parse_yahoo_chart(js)
+        self.assertEqual([r["close"] for r in rows], [10.5, 11.25])
+        self.assertEqual(rows[0]["date"], "2025-12-12")
+        self.assertEqual(rows[-1]["volume"], 0.0)
+        self.assertEqual(sources.parse_yahoo_chart({"chart": {"result": None}}), [])
+
+
+class EtfRefetch(unittest.TestCase):
+    def test_clears_recent_marks_once(self):
+        from core import db, update
+        con = db.connect(":memory:")
+        today = update.now_tpe().date()
+        old = (today - __import__("datetime").timedelta(days=200)).isoformat()
+        for d in (today.isoformat(), old):
+            db.mark_day(con, "quotes", d, "tse", "ok")
+        msgs = []
+        update.refetch_for_etfs(con, "quotes", "quotes", 90, msgs.append)
+        self.assertIsNone(db.day_status(con, "quotes", today.isoformat(), "tse"))
+        self.assertEqual(db.day_status(con, "quotes", old, "tse"), "ok")
+        db.mark_day(con, "quotes", today.isoformat(), "tse", "ok")
+        update.refetch_for_etfs(con, "quotes", "quotes", 90, msgs.append)
+        self.assertEqual(db.day_status(con, "quotes", today.isoformat(), "tse"), "ok")
