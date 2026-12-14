@@ -12,6 +12,23 @@ import sys
 from . import db, news, snapshot, update
 
 
+def price_check(con, cfg):
+    """One line per holding with the date of its latest price, by position in
+    the secret's list only (no codes), so a missing price can be found."""
+    tw_last = con.execute("SELECT max(date) FROM quotes").fetchone()[0]
+    for i, h in enumerate(cfg["holdings"], 1):
+        if h.get("market") == "US":
+            r = con.execute("SELECT max(date) FROM us_daily WHERE symbol=?", (h["code"],)).fetchone()
+            kind = "美股"
+        else:
+            r = con.execute("SELECT max(date), count(*) FROM quotes WHERE code=?", (h["code"],)).fetchone()
+            kind = "台股"
+        d = r[0]
+        note = "沒有價格" if not d else ("" if kind == "美股" or d == tw_last else "（不是最新交易日）")
+        extra = f"，{r[1]} 天" if kind == "台股" and d else ""
+        print(f"持股第 {i} 檔（{kind}）：{d or '-'}{extra}{note}")
+
+
 def run(cfg, base):
     pw = os.environ.get("TRACKER_SNAPSHOT_PASSWORD", "")
     if not cfg.get("holdings"):
@@ -38,6 +55,7 @@ def run(cfg, base):
                         "news", "mops", "revenue")}
     counts["days"] = con.execute("SELECT count(DISTINCT date) FROM quotes").fetchone()[0]
     print("資料筆數：", ", ".join(f"{k}={v}" for k, v in counts.items()))
+    price_check(con, cfg)
     if not pw:
         print("::error::還沒設定密鑰 TRACKER_SNAPSHOT_PASSWORD，為了不公開持股，這次不產生頁面。")
         return 1
