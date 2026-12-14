@@ -266,6 +266,168 @@ const streakOf = xs => { let n = 0; for (let i = xs.length - 1; i >= 0; i--) { c
 const sum = xs => xs.reduce((a, b) => a + (b || 0), 0);
 const lastNum = xs => { for (let i = xs.length - 1; i >= 0; i--) if (xs[i] != null) return [xs[i], i]; return [null, -1]; };
 
+// ---------- K 線型態 ----------
+const PAT_INFO = {
+  morning: ['晨星', '晨', 1, '下跌後先一根長黑，接著一根跳低的小實體（星線），再一根長紅收回長黑一半以上，常被看成止跌訊號。'],
+  morningDoji: ['晨星十字', '晨', 1, '晨星的中間那根是十字線，止跌意味更強。'],
+  evening: ['黃昏之星', '昏', -1, '上漲後先一根長紅，接著一根跳高的小實體（孤星、夜星），再一根長黑跌回長紅一半以下，常被看成見頂訊號。'],
+  eveningDoji: ['黃昏十字星', '昏', -1, '黃昏之星的中間那根是十字線，見頂意味更強。'],
+  islandBot: ['島狀反轉（底）', '島', 1, '先向下跳空、在低檔停留幾天後再向上跳空，留下一座「孤島」，是較強的底部反轉型態。'],
+  islandTop: ['島狀反轉（頂）', '島', -1, '先向上跳空、在高檔停留幾天後再向下跳空，留下一座「孤島」，是較強的頭部反轉型態。'],
+  engulfUp: ['多頭吞噬', '吞', 1, '下跌中，今天的紅 K 實體把昨天的黑 K 整根包住，代表買盤反撲。'],
+  engulfDown: ['空頭吞噬', '吞', -1, '上漲中，今天的黑 K 實體把昨天的紅 K 整根包住，代表賣壓湧出。'],
+  haramiUp: ['多頭母子', '母', 1, '下跌中一根長黑後，隔天出現藏在它實體裡的小紅 K，跌勢可能放緩。'],
+  haramiDown: ['空頭母子', '母', -1, '上漲中一根長紅後，隔天出現藏在它實體裡的小黑 K，漲勢可能放緩。'],
+  soldiers: ['紅三兵', '兵', 1, '連三根紅 K，每天收得比前一天高，買盤穩定推升。'],
+  crows: ['黑三鴉', '鴉', -1, '連三根黑 K，每天收得比前一天低，賣壓持續。'],
+  hammer: ['錘子線', '錘', 1, '下跌後出現長下影線、小實體，代表盤中殺低後被買回。'],
+  hanging: ['吊人線', '吊', -1, '上漲後出現長下影線、小實體，高檔有人趁拉回出貨的跡象。'],
+  invHammer: ['倒鎚線', '倒', 1, '下跌後出現長上影線、小實體，買盤開始試探，要隔天確認。'],
+  shooting: ['流星', '流', -1, '上漲後出現長上影線、小實體，衝高後被賣回，常見於短線高點。'],
+  doji: ['十字線', '十', 0, '開盤和收盤幾乎一樣，多空拉鋸；出現在漲多或跌深之後要留意轉折。'],
+  gapUp: ['向上跳空', '', 1, '今天最低價高於昨天最高價，留下向上缺口，缺口常是之後的支撐。'],
+  gapDown: ['向下跳空', '', -1, '今天最高價低於昨天最低價，留下向下缺口，缺口常是之後的壓力。'],
+  longRed: ['長紅 K', '', 1, '實體特別長的紅 K，買盤強勁。'],
+  longBlack: ['長黑 K', '', -1, '實體特別長的黑 K，賣壓沉重。']};
+const PATC = {};
+function patternsOf(s) {
+  const key = s.code + ':' + s.c.length + ':' + s.c[s.c.length - 1];
+  if (PATC[s.code] && PATC[s.code].key === key) return PATC[s.code].out;
+  const O = s.o, H = s.h, L = s.l, C = s.c, n = C.length, out = Array.from({length: n}, () => []);
+  const ok = i => i >= 0 && C[i] != null && O[i] != null && H[i] != null && L[i] != null;
+  const body = i => Math.abs(C[i] - O[i]), rng = i => H[i] - L[i];
+  const up = i => C[i] > O[i], dn = i => C[i] < O[i];
+  const top = i => Math.max(O[i], C[i]), bot = i => Math.min(O[i], C[i]);
+  const avgB = i => { let t = 0, k = 0; for (let j = i - 10; j < i; j++) if (ok(j)) { t += body(j); k++; } return k ? t / k : null; };
+  const ret = (i, d) => ok(i) && ok(i - d) ? C[i] / C[i - d] - 1 : 0;
+  const tDown = i => ret(i, 5) <= -0.03, tUp = i => ret(i, 5) >= 0.03;
+  const long = i => { const a = avgB(i); return a != null && body(i) >= 1.5 * a && body(i) >= 0.015 * C[i]; };
+  const small = (i, ref) => body(i) <= 0.35 * body(ref);
+  const isDoji = i => rng(i) > 0 && body(i) <= 0.1 * rng(i);
+  for (let i = 1; i < n; i++) {
+    if (!ok(i) || !ok(i - 1)) continue;
+    const add = k => out[i].push(k);
+    // 島狀反轉：缺口在 1～6 天前，中間的日子都留在缺口另一邊，今天反向跳空
+    for (let j = i - 1; j >= Math.max(1, i - 6); j--) {
+      if (!ok(j) || !ok(j - 1)) break;
+      let lo = Infinity, hi = -Infinity;
+      for (let m = j; m < i; m++) { lo = Math.min(lo, L[m]); hi = Math.max(hi, H[m]); }
+      if (lo > H[j - 1] && H[i] < lo) { add('islandTop'); break; }
+      if (hi < L[j - 1] && L[i] > hi) { add('islandBot'); break; }
+    }
+    if (i >= 2 && ok(i - 2)) {
+      const a = i - 2, b = i - 1, mid = (O[a] + C[a]) / 2;
+      if (dn(a) && long(a) && tDown(a) && small(b, a) && top(b) < C[a] && up(i) && C[i] > mid) add(isDoji(b) ? 'morningDoji' : 'morning');
+      if (up(a) && long(a) && tUp(a) && small(b, a) && bot(b) > C[a] && dn(i) && C[i] < mid) add(isDoji(b) ? 'eveningDoji' : 'evening');
+      const r3 = [a, b, i].every(up) && C[b] > C[a] && C[i] > C[b] && O[b] > O[a] && O[b] <= C[a] && O[i] > O[b] && O[i] <= C[b];
+      const b3 = [a, b, i].every(dn) && C[b] < C[a] && C[i] < C[b] && O[b] < O[a] && O[b] >= C[a] && O[i] < O[b] && O[i] >= C[b];
+      const ab = avgB(i);
+      if (r3 && ab && [a, b, i].every(x => body(x) >= 0.6 * ab)) add('soldiers');
+      if (b3 && ab && [a, b, i].every(x => body(x) >= 0.6 * ab)) add('crows');
+    }
+    const p = i - 1;
+    if (dn(p) && up(i) && O[i] <= C[p] && C[i] >= O[p] && body(i) > body(p) && tDown(p)) add('engulfUp');
+    if (up(p) && dn(i) && O[i] >= C[p] && C[i] <= O[p] && body(i) > body(p) && tUp(p)) add('engulfDown');
+    if (dn(p) && long(p) && tDown(p) && up(i) && small(i, p) && top(i) < O[p] && bot(i) > C[p]) add('haramiUp');
+    if (up(p) && long(p) && tUp(p) && dn(i) && small(i, p) && top(i) < C[p] && bot(i) > O[p]) add('haramiDown');
+    const lowS = bot(i) - L[i], upS = H[i] - top(i), bd = Math.max(body(i), rng(i) * 0.02), ab = avgB(i);
+    const sized = ab != null && rng(i) >= 1.2 * ab;
+    if (sized && lowS >= 2 * bd && upS <= Math.max(bd * 0.6, rng(i) * 0.1)) { if (tDown(p)) add('hammer'); else if (tUp(p)) add('hanging'); }
+    if (sized && upS >= 2 * bd && lowS <= Math.max(bd * 0.6, rng(i) * 0.1)) { if (tUp(p)) add('shooting'); else if (tDown(p)) add('invHammer'); }
+    if (isDoji(i) && !out[i].length && (tUp(p) || tDown(p))) add('doji');
+    if (L[i] > H[p]) add('gapUp');
+    if (H[i] < L[p]) add('gapDown');
+    if (long(i) && body(i) >= 0.035 * C[i]) add(up(i) ? 'longRed' : 'longBlack');
+  }
+  PATC[s.code] = {key, out};
+  return out;
+}
+let showPat = null;
+function patList(s, days = 20) {
+  const P = patternsOf(s), res = [];
+  for (let i = s.c.length - 1; i >= Math.max(0, s.c.length - days); i--) P[i].filter(k => PAT_INFO[k][1]).forEach(k => res.push([s.dates[i], k]));
+  return res;
+}
+function patChips(s) {
+  const L = patList(s);
+  if (!L.length) return '<div class="muted small" style="margin-top:6px">近 20 天沒有明顯的 K 線型態。</div>';
+  return `<div class="mline" style="margin-top:6px"><span class="lbl">近 20 天型態</span>${L.slice(0, 8).map(([d, k]) => { const I = PAT_INFO[k];
+    return `<span class="tag tap ${I[2] > 0 ? 'up' : I[2] < 0 ? 'down' : ''}" onclick="pickDate('${d}');document.getElementById('kday').scrollIntoView({block:'center',behavior:'smooth'})">${d.slice(5).replace('-', '/')} ${I[0]}${I[2] > 0 ? ' ↑' : I[2] < 0 ? ' ↓' : ''}</span>`; }).join('')}</div>`;
+}
+
+// ---------- 法人、大戶估算成本與關鍵價位 ----------
+function runCost(rows) {
+  // rows: [數量, 價格]；買進時加權平均，賣出只減部位，賣光就重算
+  let pos = 0, avg = null;
+  rows.forEach(([q, p]) => {
+    if (q == null || p == null || !q) return;
+    if (q > 0) { avg = pos > 0 && avg != null ? (avg * pos + p * q) / (pos + q) : p; pos += q; }
+    else { pos += q; if (pos <= 1e-9) { pos = 0; avg = null; } }
+  });
+  return pos > 0 && avg != null ? {avg, pos} : null;
+}
+const LVC = {};
+function levelsOf(s) {
+  const key = s.code + ':' + s.c.length + ':' + s.c[s.c.length - 1];
+  if (LVC[s.code] && LVC[s.code].key === key) return LVC[s.code].v;
+  const n = s.c.length, tp = i => s.h[i] != null && s.l[i] != null && s.c[i] != null ? (s.h[i] + s.l[i] + s.c[i]) / 3 : s.c[i];
+  const fd = s.fdates || [], di = fd.map(d => s.dates.indexOf(d));
+  const flowCost = a => (a || []).length ? runCost(fd.map((d, j) => [a[j], di[j] >= 0 ? tp(di[j]) : null])) : null;
+  const costs = [];
+  const fc = flowCost(s.f), tc = flowCost(s.t);
+  if (fc) costs.push({name: '外資成本', px: fc.avg, color: '#60a5fa', note: `近 ${fd.length} 天買超部位約 ${fmt(fc.pos, 0)} 張`});
+  if (tc) costs.push({name: '投信成本', px: tc.avg, color: '#f59e0b', note: `近 ${fd.length} 天買超部位約 ${fmt(tc.pos, 0)} 張`});
+  const w = s.w || [];
+  if (w.length >= 3) {
+    const rows = [];
+    for (let k = 1; k < w.length; k++) {
+      const ps = []; s.dates.forEach((d, i) => { if (d > w[k - 1][0] && d <= w[k][0] && tp(i) != null) ps.push(tp(i)); });
+      if (ps.length && w[k][1] != null && w[k - 1][1] != null) rows.push([w[k][1] - w[k - 1][1], ps.reduce((a, b) => a + b, 0) / ps.length]);
+    }
+    const bc = runCost(rows);
+    if (bc) costs.push({name: '大戶成本', px: bc.avg, color: '#a78bfa', note: `用 ${w.length} 週 400 張以上持股比的增加估算`});
+  }
+  const from = Math.max(1, n - 60), price = lastNum(s.c)[0], cand = [];
+  let hi = -Infinity, lo = Infinity, hiI = -1, loI = -1;
+  for (let i = from; i < n; i++) { if (s.h[i] != null && s.h[i] > hi) { hi = s.h[i]; hiI = i; } if (s.l[i] != null && s.l[i] < lo) { lo = s.l[i]; loI = i; } }
+  if (hiI >= 0) cand.push({name: '60 日高', px: hi, d: s.dates[hiI]});
+  if (loI >= 0) cand.push({name: '60 日低', px: lo, d: s.dates[loI]});
+  for (let i = from; i < n; i++) {
+    if (s.l[i] == null || s.h[i - 1] == null || s.h[i] == null || s.l[i - 1] == null) continue;
+    if (s.l[i] > s.h[i - 1]) { let fill = false; for (let m = i + 1; m < n; m++) if (s.l[m] != null && s.l[m] <= s.h[i - 1]) { fill = true; break; }
+      if (!fill) cand.push({name: '向上缺口', px: s.h[i - 1], top: s.l[i], d: s.dates[i]}); }
+    if (s.h[i] < s.l[i - 1]) { let fill = false; for (let m = i + 1; m < n; m++) if (s.h[m] != null && s.h[m] >= s.l[i - 1]) { fill = true; break; }
+      if (!fill) cand.push({name: '向下缺口', px: s.l[i - 1], top: s.h[i], d: s.dates[i]}); }
+  }
+  if (hi > lo) {
+    const B = 24, bins = new Array(B).fill(0), step = (hi - lo) / B;
+    for (let i = from; i < n; i++) { const p = tp(i); if (p == null || !s.v[i]) continue; bins[Math.min(B - 1, Math.floor((p - lo) / step))] += s.v[i]; }
+    const k = bins.indexOf(Math.max(...bins)), tot = bins.reduce((a, b) => a + b, 0);
+    if (tot) cand.push({name: '成交密集區', px: lo + step * (k + .5), share: bins[k] / tot * 100});
+  }
+  const m20 = lastNum(sma(s.c, 20))[0], m60 = lastNum(sma(s.c, 60))[0];
+  if (m20) cand.push({name: '月線', px: m20});
+  if (m60) cand.push({name: '季線', px: m60});
+  const res = cand.filter(c => c.px > price * 1.002).sort((a, b) => a.px - b.px)[0] || null;
+  const sup = cand.filter(c => c.px < price * 0.998).sort((a, b) => b.px - a.px)[0] || null;
+  const v = {costs, cand, res, sup, price};
+  LVC[s.code] = {key, v};
+  return v;
+}
+let showLv = null;
+function levelBox(s) {
+  const V = levelsOf(s), dist = x => V.price ? (x / V.price - 1) * 100 : null;
+  const cell = (l, x, extra = '') => `<div><small>${l}</small>${fmt(x)} <span class="${cls(dist(x))}" style="font-size:11px">${sgn(dist(x), 1)}%</span>${extra}</div>`;
+  const cells = V.costs.map(c => cell(`<i style="display:inline-block;width:8px;height:2px;background:${c.color};vertical-align:middle;margin-right:3px"></i>${c.name}`, c.px))
+    .concat(V.res ? [cell(`壓力・${V.res.name}`, V.res.px)] : []).concat(V.sup ? [cell(`支撐・${V.sup.name}`, V.sup.px)] : []);
+  const gaps = V.cand.filter(c => c.top != null).slice(-3).map(c => `${c.name} ${fmt(Math.min(c.px, c.top))}～${fmt(Math.max(c.px, c.top))}（${c.d.slice(5).replace('-', '/')}）`);
+  const dense = V.cand.find(c => c.name === '成交密集區');
+  return `<div class="chart-t" style="margin-top:10px"><b>關鍵價位</b><span>百分比是離現價多遠</span></div>
+    ${cells.length ? `<div class="kv">${cells.join('')}</div>` : '<div class="muted small">資料還不夠估算。</div>'}
+    <div class="muted small" style="margin-top:6px">${dense ? `成交密集區約 ${fmt(dense.px)}，占近 60 天成交量 ${fmt(dense.share, 0)}%。` : ''}${gaps.length ? '還沒回補的缺口：' + gaps.join('、') + '。' : '近 60 天的缺口都已回補。'}</div>
+    <div class="hint" style="text-align:left">成本是估算：外資、投信用近 60 天每天買賣超張數，乘上當天均價（高低收平均）累加；賣超只扣部位，賣光就重算。大戶用每週 400 張以上持股比例的增加，乘上那週均價。看不到實際進出價，只能當參考區間。</div>`;
+}
+
 // ---------- SVG charts ----------
 const W = 340;
 function scaleY(vals, H, P = 6) {
@@ -307,6 +469,16 @@ function candleChart(s, from, cost) {
   let g = '';
   if (costIn) g += `<line x1="0" x2="${W}" y1="${y(cost).toFixed(1)}" y2="${y(cost).toFixed(1)}" stroke="#fbbf24" stroke-dasharray="5 4"/><text x="${P}" y="${(y(cost) - 3).toFixed(1)}" fill="#fbbf24" font-size="10">成本 ${fmt(cost)}</text>`;
   else if (cost) g += `<text x="${P}" y="${cost > hi0 ? 11 : H - 4}" fill="#fbbf24" font-size="10">成本 ${fmt(cost)} ${cost > hi0 ? '↑ 在圖的上方' : '↓ 在圖的下方'}</text>`;
+  if (showLv === null) showLv = LS.get('showLv', true);
+  if (showLv) {
+    const V = levelsOf(s), inR = v => v != null && v >= lo && v <= hi;
+    const hl = (v, col, dash, label, right) => { const Y = y(v).toFixed(1);
+      g += `<line x1="0" x2="${W}" y1="${Y}" y2="${Y}" stroke="${col}" stroke-width="1" stroke-dasharray="${dash}" opacity=".85"/>`
+        + `<text x="${right ? W - 40 : P + 46}" y="${(y(v) - 2).toFixed(1)}" text-anchor="${right ? 'end' : 'start'}" fill="${col}" font-size="9">${label}</text>`; };
+    V.costs.forEach(c => { if (inR(c.px)) hl(c.px, c.color, '2 3', `${c.name.replace('成本', '')} ${fmt(c.px)}`, false); });
+    if (V.res && inR(V.res.px)) hl(V.res.px, '#fca5a5', '6 3', `壓 ${fmt(V.res.px)}`, true);
+    if (V.sup && inR(V.sup.px)) hl(V.sup.px, '#86efac', '6 3', `撐 ${fmt(V.sup.px)}`, true);
+  }
   idx.forEach((i, k) => {
     const c = s.c[i]; if (c == null) return;
     const o = s.o[i] ?? c, h = s.h[i] ?? Math.max(o, c), l = s.l[i] ?? Math.min(o, c);
@@ -322,6 +494,17 @@ function candleChart(s, from, cost) {
     const v = s.v[i] || 0, h = v / vmax * (VH - 4), up = (s.c[i] ?? 0) >= (s.o[i] ?? s.c[i] ?? 0);
     vb += `<rect x="${(x(k) - bw * .35).toFixed(1)}" y="${(VH - h).toFixed(1)}" width="${(bw * .7).toFixed(1)}" height="${h.toFixed(1)}" fill="${up ? '#7f1d1d' : '#14532d'}"/>`;
   });
+  if (showPat === null) showPat = LS.get('showPat', true);
+  if (showPat) {
+    const PT = patternsOf(s);
+    idx.forEach((i, k) => {
+      const ks = PT[i].filter(t => PAT_INFO[t][1]); if (!ks.length || s.c[i] == null) return;
+      const I = PAT_INFO[ks[0]], X = x(k), lab = bw >= 4.5 ? I[1] : '';
+      if (I[2] < 0) { const Y = y(s.h[i] ?? s.c[i]) - 3; g += `<path d="M${(X - 3).toFixed(1)} ${(Y - 5).toFixed(1)}L${(X + 3).toFixed(1)} ${(Y - 5).toFixed(1)}L${X.toFixed(1)} ${Y.toFixed(1)}Z" fill="#22c55e"/>${lab ? `<text x="${X.toFixed(1)}" y="${(Y - 7).toFixed(1)}" text-anchor="middle" fill="#4ade80" font-size="9">${lab}</text>` : ''}`; }
+      else { const Y = y(s.l[i] ?? s.c[i]) + 3, col = I[2] > 0 ? '#ef4444' : '#cbd5e1', tc = I[2] > 0 ? '#f87171' : '#cbd5e1';
+        g += `<path d="M${(X - 3).toFixed(1)} ${(Y + 5).toFixed(1)}L${(X + 3).toFixed(1)} ${(Y + 5).toFixed(1)}L${X.toFixed(1)} ${Y.toFixed(1)}Z" fill="${col}"/>${lab ? `<text x="${X.toFixed(1)}" y="${(Y + 14).toFixed(1)}" text-anchor="middle" fill="${tc}" font-size="9">${lab}</text>` : ''}`; }
+    });
+  }
   const legend = ma.map(m => { const [v] = lastNum(m[0]); return `<span><i style="background:${m[1]}"></i>${m[2]} ${fmt(v)}</span>`; }).join('');
   return `<div class="chart-t">${legend}</div>
     <svg viewBox="0 0 ${W} ${H}"${axA(ax)}>${g}${xhL(ax, H)}<text x="${W - P}" y="11" text-anchor="end" fill="#8b95a5" font-size="10">${fmt(hi)}</text>
@@ -1037,8 +1220,11 @@ function dayInfo(s, d, floating) {
   if (wl) rows.push(cell(`大戶（${wl[0].slice(5)}）`, `${fmt(wl[1])}% <span class="${cls(wp ? wl[1] - wp[1] : 0)}">${wp ? sgn(wl[1] - wp[1]) : ''}</span>`));
   if (P && P.cost && c != null && !P.us) rows.push(cell('對成本', `<span class="${cls(c - P.cost)}">${sgn((c / P.cost - 1) * 100, 1)}%</span>`));
   const last = pi === s.dates.length - 1, first = pi <= 0;
+  const pts = pi >= 0 ? patternsOf(s)[pi] : [];
+  const patTxt = pts.length ? `<div style="margin-top:6px">${pts.map(k => { const I = PAT_INFO[k];
+    return `<div class="small" style="margin-top:3px"><span class="tag ${I[2] > 0 ? 'up' : I[2] < 0 ? 'down' : ''}">${I[0]}${I[2] > 0 ? ' 偏多' : I[2] < 0 ? ' 偏空' : ''}</span> <span class="muted">${I[3]}</span></div>`; }).join('')}</div>` : '';
   const nav = `<span style="display:flex;gap:6px;align-items:center"><button class="ghost" ${first ? 'disabled' : ''} onclick="stepDay(-1)">‹ 前一天</button><button class="ghost" ${last ? 'disabled' : ''} onclick="stepDay(1)">後一天 ›</button>${floating ? '<button class="x" onclick="clearPick()">✕</button>' : last ? '' : '<button class="ghost" onclick="clearPick()">最新</button>'}</span>`;
-  return `<div class="row" style="gap:6px;flex-wrap:wrap"><b>${floating ? '' : '當日數值　'}${mdW(d)}</b>${nav}</div><div class="kv">${rows.join('')}</div>
+  return `<div class="row" style="gap:6px;flex-wrap:wrap"><b>${floating ? '' : '當日數值　'}${mdW(d)}</b>${nav}</div>${patTxt}<div class="kv"${pts.length ? ' style="margin-top:6px"' : ''}>${rows.join('')}</div>
     ${fi < 0 ? '<div class="muted small" style="margin-top:4px">法人、融資券只保留最近 60 天。</div>' : ''}`;
 }
 function dailyCard(s) {
@@ -1089,9 +1275,11 @@ function stockView(s) {
     ${exTag}${tags ? `<div class="tags">${tags}</div>` : ''}
     ${rs != null || chips ? `<div class="mline">${rs != null ? `<span class="tag ${rs >= 80 ? 'up' : rs <= 20 ? 'down' : ''}">RS ${rs}</span>` : ''}${chips}</div>` : ''}</div>
   ${stockNewsCard(s.code)}
-  <div class="card"><div class="chart-t"><b>K 線</b><span class="seg">${[60, 120].map(r => `<button class="${range === r ? 'on' : ''}" onclick="range=${r};render()">${r} 日</button>`).join('')}</span></div>
+  <div class="card"><div class="chart-t"><b>K 線</b><span class="seg">${[60, 120].map(r => `<button class="${range === r ? 'on' : ''}" onclick="range=${r};render()">${r} 日</button>`).join('')}</span><button class="ghost" onclick="showPat=!showPat;LS.set('showPat',showPat);render()">${showPat === false ? '顯示型態' : '隱藏型態'}</button><button class="ghost" onclick="showLv=!showLv;LS.set('showLv',showLv);render()">${showLv === false ? '顯示價位' : '隱藏價位'}</button></div>
     ${candleChart(s, from, P && !P.us ? P.cost : null)}
-    <div class="muted small" style="margin-top:4px">按下面的「前一天／後一天」換日期，也可以直接點 K 線上的某一根。</div></div>
+    ${showPat === false ? '' : patChips(s)}
+    ${showLv === false ? '' : levelBox(s)}
+    <div class="muted small" style="margin-top:4px">紅色▲是偏多型態、綠色▼是偏空型態，點標籤看說明。按下面的「前一天／後一天」換日期，也可以直接點 K 線上的某一根。</div></div>
   <div class="card" id="kday">${dayInfo(s, PICK && PICK.code === s.code && s.dates.includes(PICK.d) ? PICK.d : s.dates[s.dates.length - 1], false)}</div>
   ${dailyCard(s)}
   <div id="kinfo" class="kinfo hidden"></div>
