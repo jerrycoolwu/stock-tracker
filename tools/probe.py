@@ -109,6 +109,29 @@ def show_swagger(name, url, keys=("重大訊息", "營業收入", "營收")):
                 print("PATH", path, short(op.get("summary") or op.get("description"), 120))
 
 
+if os.environ.get("PROBE_SET") == "eps":
+    import re
+    for typek, yr, ssn in (("sii", 115, 3), ("sii", 115, 2), ("otc", 115, 3), ("sii", 114, 4)):
+        q = f"encodeURIComponent=1&step=1&firstin=1&off=1&isQuery=Y&TYPEK={typek}&year={yr}&season={ssn:02d}"
+        try:
+            txt = net.get(f"https://mopsov.twse.com.tw/mops/web/ajax_t163sb04?{q}", timeout=60, retries=1).decode("utf-8", "replace")
+        except Exception as e:  # noqa: BLE001
+            print("ERR", typek, yr, ssn, str(e)[:200])
+            continue
+        tabs = re.findall(r"<table[^>]*class='hasBorder'[^>]*>(.*?)</table>", txt, re.S)
+        print(f"\n===== {typek} {yr}Q{ssn} tables {len(tabs)} bytes {len(txt)}")
+        for t in tabs[:7]:
+            rows = re.findall(r"<tr[^>]*>(.*?)</tr>", t, re.S)
+            cells = [[re.sub(r"<[^>]+>|&nbsp;", "", c).strip() for c in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", r, re.S)] for r in rows]
+            head = cells[0] if cells else []
+            print("  rows", len(rows), "head", head[:3], "...", head[-4:])
+            ix = [i for i, h in enumerate(head) if "每股盈餘" in h]
+            for r in cells[1:]:
+                if r and r[0] in ("1101", "2330", "2317", "1240", "6488"):
+                    print("   ", r[0], [r[i] for i in ix if i < len(r)])
+        print("  snippet", txt[txt.find("<table"):txt.find("<table") + 300].replace("\n", " ") if "<table" in txt else "")
+    sys.exit(0)
+
 if os.environ.get("PROBE_SET") == "pe":
     show("twse_bwibbu_open", "https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL")
     show("twse_bwibbu_rwd", f"https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU_d?date={D}&selectType=ALL&response=json")
