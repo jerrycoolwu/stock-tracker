@@ -285,15 +285,19 @@ function lineChart(series, opt = {}) {
     <text x="${W - P}" y="11" text-anchor="end" fill="#8b95a5" font-size="10">${fmt(hi, opt.d ?? 2)}</text>
     <text x="${W - P}" y="${H - 4}" text-anchor="end" fill="#8b95a5" font-size="10">${fmt(lo, opt.d ?? 2)}</text></svg>`;
 }
-function candleChart(s, from) {
+function candleChart(s, from, cost) {
   const H = 190, VH = 46, P = 6;
   const idx = [...Array(s.c.length).keys()].slice(from);
   const n = idx.length, bw = (W - 2 * P) / n;
   const x = i => P + bw * (i + .5);
   const ma = [[sma(s.c, 5), '#f59e0b', 'MA5'], [sma(s.c, 20), '#a78bfa', 'MA20'], [sma(s.c, 60), '#60a5fa', 'MA60']];
   const vals = idx.flatMap(i => [s.h[i] ?? s.c[i], s.l[i] ?? s.c[i]]).concat(...ma.map(m => idx.map(i => m[0][i])));
-  const [y, lo, hi] = scaleY(vals, H);
+  const lo0 = Math.min(...vals.filter(v => v != null)), hi0 = Math.max(...vals.filter(v => v != null));
+  const costIn = cost && cost >= lo0 * .75 && cost <= hi0 * 1.25;
+  const [y, lo, hi] = scaleY(costIn ? vals.concat([cost]) : vals, H);
   let g = '';
+  if (costIn) g += `<line x1="0" x2="${W}" y1="${y(cost).toFixed(1)}" y2="${y(cost).toFixed(1)}" stroke="#fbbf24" stroke-dasharray="5 4"/><text x="${P}" y="${(y(cost) - 3).toFixed(1)}" fill="#fbbf24" font-size="10">成本 ${fmt(cost)}</text>`;
+  else if (cost) g += `<text x="${P}" y="${cost > hi0 ? 11 : H - 4}" fill="#fbbf24" font-size="10">成本 ${fmt(cost)} ${cost > hi0 ? '↑ 在圖的上方' : '↓ 在圖的下方'}</text>`;
   idx.forEach((i, k) => {
     const c = s.c[i]; if (c == null) return;
     const o = s.o[i] ?? c, h = s.h[i] ?? Math.max(o, c), l = s.l[i] ?? Math.min(o, c);
@@ -525,6 +529,111 @@ function savePos() {
   });
   LS.set('pos', o); posEdit = false; render();
 }
+let holdSort = null, allocBy = 'stock', perfRange = 60;
+const PAL = ['#ef4444', '#f59e0b', '#a78bfa', '#60a5fa', '#22c55e', '#ec4899', '#14b8a6', '#eab308', '#8b95a5'];
+const WD = '日一二三四五六';
+const mdW = d => `${d.slice(5).replace('-', '/')}（${WD[new Date(d + 'T00:00:00Z').getUTCDay()]}）`;
+function exdivOf(code) { return (NW().exdiv || []).filter(e => e[1] === code); }
+function eventsCard() {
+  const E = NW().exdiv; if (!E) return '';
+  const today = NW().today || tpeToday(), held = new Map(D.holdings.filter(h => h.market !== 'US').map(h => [h.code, h]));
+  const stars = new Set(watch().filter(c => !held.has(c)));
+  const mine = E.filter(e => held.has(e[1])), fav = E.filter(e => stars.has(e[1]));
+  const kind = e => (e[3] || '').includes('權') && !(e[3] || '').includes('息') ? '除權' : (e[3] || '').includes('權') ? '除權息' : '除息';
+  const row = (e, h) => {
+    const p = h ? posOf(h) : null, px = h ? nowOf(h).price : (BY[e[1]] || [])[3];
+    const yld = e[4] && px ? e[4] / px * 100 : null, cash = e[4] && p ? e[4] * p.shares : null, past = e[0] < today;
+    const bits = [e[4] ? `現金 ${fmt(e[4], 2)} 元` : '', e[5] ? `配股 ${fmt(e[5] * 1000, 0)} 股/張` : '', yld ? `殖利率 ${fmt(yld, 2)}%` : ''].filter(Boolean).join('・');
+    return `<div class="hrow tap" style="grid-template-columns:minmax(0,1fr) auto" onclick="openStock('${e[1]}')"><div><div class="nm">${esc(e[2] || e[1])} <span class="tag ${past ? '' : 'info'}">${kind(e)}${past ? '（已過）' : ''}</span></div>
+      <div class="note muted">${mdW(e[0])}${bits ? '・' + bits : ''}</div></div>
+      <div class="pr" style="text-align:right">${cash ? `<b class="up">${wan(cash)}</b><br><span class="muted small">預估領</span>` : ''}</div></div>`;
+  };
+  const next = mine.filter(e => e[0] >= today), sum = next.reduce((a, e) => { const h = held.get(e[1]), p = posOf(h); return a + (e[4] && p ? e[4] * p.shares : 0); }, 0);
+  const summary = next.length ? `${mdW(next[0][0]).slice(0, 5)} ${esc(next[0][2])}${next.length > 1 ? ` 等 ${next.length} 檔` : ''}` : '近期持股沒有';
+  const body = (mine.length ? mine.map(e => row(e, held.get(e[1]))).join('') : `<div class="muted small" style="padding:6px 0">你的持股近期沒有公告除權息。</div>`)
+    + (sum ? `<div class="row small" style="padding-top:8px"><span class="muted">接下來預估現金股利合計</span><b class="up">${wan(sum)}</b></div>` : '')
+    + (fav.length ? `<div class="muted small" style="margin-top:10px">自選股</div>${fav.map(e => row(e, null)).join('')}` : '')
+    + `<div class="hint" style="text-align:left">資料是證交所和櫃買中心公告的除權息預告，含近 7 天已除息的。預估領的金額＝每股現金股利 × 你填的股數，還沒扣二代健保和手續費。</div>`;
+  return fold('events', '除權息行事曆', summary, body, next.length > 0);
+}
+function sortedHoldings() {
+  if (holdSort === null) holdSort = LS.get('holdSort', 'def');
+  const a = D.holdings.slice(), P = new Map(a.map(h => [h.code, posOf(h)]));
+  const key = {day: h => nowOf(h).pct, pl: h => (P.get(h.code) || {}).plPct, val: h => (P.get(h.code) || {}).value}[holdSort];
+  return key ? a.sort((x, y) => (key(y) ?? -1e18) - (key(x) ?? -1e18)) : a;
+}
+function sortSeg() {
+  const T = totals(), opts = [['def', '預設'], ['day', '今日'], ...(T ? [['pl', '報酬'], ['val', '市值']] : [])];
+  return `<span class="seg">${opts.map(([k, l]) => `<button class="${holdSort === k ? 'on' : ''}" onclick="holdSort='${k}';LS.set('holdSort',holdSort);render()">${l}</button>`).join('')}</span>`;
+}
+function contribLine() {
+  const P = D.holdings.map(h => [h, posOf(h)]).filter(([, p]) => p && p.day != null && Math.abs(p.day) >= 1);
+  if (P.length < 2) return '';
+  P.sort((a, b) => b[1].day - a[1].day);
+  const pick = P.filter(x => x[1].day > 0).slice(0, 2).concat(P.filter(x => x[1].day < 0).slice(-2).reverse());
+  return `<div class="mline"><span class="lbl">今日貢獻</span>${pick.map(([h, p]) => `<span class="tag ${cls(p.day)} ${h.market === 'US' ? '' : 'tap'}" ${h.market === 'US' ? '' : `onclick="openStock('${h.code}')"`}>${esc(h.name)} ${sgnW(p.day)}</span>`).join('')}</div>`;
+}
+function groupOf(h) {
+  if (h.market === 'US') return '美股';
+  const t = ((D.rotation && D.rotation.code_themes) || {})[h.code];
+  if (t && t.length) return t[0];
+  if (/^00/.test(h.code)) return '台股 ETF';
+  return ((BY[h.code] || [])[2]) || '其他';
+}
+function allocData() {
+  const P = D.holdings.map(h => [h, posOf(h)]).filter(([, p]) => p && p.value);
+  const tot = P.reduce((a, [, p]) => a + p.value, 0);
+  if (!tot) return null;
+  const m = new Map();
+  P.forEach(([h, p]) => { const k = allocBy === 'stock' ? h.name : groupOf(h); m.set(k, (m.get(k) || 0) + p.value); });
+  const items = [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, v, v / tot * 100]);
+  return {tot, items};
+}
+function allocCard() {
+  const A = allocData(); if (!A) return '';
+  const top = A.items.slice(0, 8), rest = A.items.slice(8).reduce((a, x) => a + x[2], 0);
+  const segs = top.map((x, i) => [x[0], x[2], PAL[i]]).concat(rest > 0 ? [['其他', rest, PAL[8]]] : []);
+  const warn = A.items[0][2] >= (allocBy === 'stock' ? 35 : 50) ? `<div class="tag warn" style="margin-top:8px">${esc(A.items[0][0])} 占 ${fmt(A.items[0][2], 0)}%，集中度偏高</div>` : '';
+  const body = `<div class="chart-t"><span class="seg">${[['stock', '個股'], ['group', '族群']].map(([k, l]) => `<button class="${allocBy === k ? 'on' : ''}" onclick="allocBy='${k}';render()">${l}</button>`).join('')}</span><span>總市值 ${wan(A.tot)}</span></div>
+    <div style="display:flex;height:16px;border-radius:5px;overflow:hidden;gap:2px">${segs.map(x => `<div style="width:${x[1].toFixed(1)}%;background:${x[2]}"></div>`).join('')}</div>
+    <div style="margin-top:8px">${segs.map(x => `<div class="row small" style="padding:2px 0"><span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${x[2]};margin-right:6px"></i>${esc(x[0])}</span><span class="muted">${fmt(x[1], 1)}%</span></div>`).join('')}</div>${warn}
+    <div class="hint" style="text-align:left">族群用每檔所屬的第一個題材分類，ETF 和美股各自一組。</div>`;
+  return fold('alloc', '資產配置', `${esc(A.items[0][0])} ${fmt(A.items[0][2], 0)}%`, body);
+}
+function perfData(days) {
+  const hs = D.holdings.map(h => [h, posOf(h)]).filter(([, p]) => p && p.shares);
+  const tw = hs.filter(([h]) => h.market !== 'US' && (h.px || []).length), us = hs.filter(([h]) => h.market === 'US' && (h.us || []).length);
+  if (!tw.length) return null;
+  const fx = (D.fx && D.fx.rate) || null;
+  const dates = [...new Set(tw.flatMap(([h]) => h.px.map(x => x.date)))].sort().slice(-days);
+  const at = (rows, d, k = 'close') => { let v = null; for (const r of rows) { if (r.date > d) break; v = r[k]; } return v; };
+  // 只用每天都有價格的持股，避免某檔資料較短時曲線跳動
+  const full = tw.filter(([h]) => h.px[0].date <= dates[0]);
+  const val = d => {
+    let v = 0, ok = 0;
+    full.forEach(([h, p]) => { const c = at(h.px, d); if (c != null) { v += c * p.shares; ok++; } });
+    if (fx) us.forEach(([h, p]) => { const c = at(h.us, d); if (c != null) v += c * p.shares * fx; });
+    return ok ? v : null;
+  };
+  const pv = dates.map(val);
+  const b = (D.bench && D.bench.px) || [];
+  const bv = dates.map(d => { let v = null; for (const [dd, c] of b) { if (dd > d) break; v = c; } return v; });
+  const norm = a => { const f = a.find(v => v != null); return f ? a.map(v => v == null ? null : v / f * 100) : a; };
+  const P = norm(pv), B = norm(bv);
+  let peak = -1e18, dd = 0; P.forEach(v => { if (v == null) return; peak = Math.max(peak, v); dd = Math.min(dd, (v / peak - 1) * 100); });
+  const last = a => { for (let i = a.length - 1; i >= 0; i--) if (a[i] != null) return a[i]; return null; };
+  return {dates, P, B, ret: last(P) != null ? last(P) - 100 : null, bret: last(B) != null ? last(B) - 100 : null, dd, n: full.length, total: hs.filter(([h]) => h.market !== 'US').length, us: us.length, fx};
+}
+function perfCard() {
+  const X = perfData(perfRange); if (!X || X.dates.length < 5) return '';
+  const body = `<div class="chart-t"><span class="seg">${[20, 60].map(r => `<button class="${perfRange === r ? 'on' : ''}" onclick="perfRange=${r};render()">${r} 日</button>`).join('')}</span>
+      <span><i style="background:#ef4444"></i>持股</span><span><i style="background:#5b6472"></i>0050</span></div>
+    ${lineChart([{data: X.B, color: '#5b6472', w: 1.2}, {data: X.P, color: '#ef4444'}], {h: 110, refs: [100]})}
+    <div class="kv" style="margin-top:6px"><div><small>持股報酬</small><span class="${cls(X.ret)}">${sgn(X.ret, 1)}%</span></div><div><small>0050</small><span class="${cls(X.bret)}">${sgn(X.bret, 1)}%</span></div>
+      <div><small>贏過 0050</small><span class="${cls(X.ret - X.bret)}">${X.ret == null || X.bret == null ? '–' : sgn(X.ret - X.bret, 1)}</span></div><div><small>最大回落</small><span class="down">${fmt(X.dd, 1)}%</span></div></div>
+    <div class="hint" style="text-align:left">用你現在的股數往回算 ${X.dates[0].slice(5)} 起的市值走勢，期間有買賣的話會不準。${X.n < X.total ? `有 ${X.total - X.n} 檔台股資料比較短，沒算進去。` : ''}${X.us && !X.fx ? '美股沒有匯率，沒算進去。' : X.us ? '美股用最新匯率換算。' : ''}</div>`;
+  return fold('perf', `績效對比 0050`, `${perfRange} 日 <span class="${cls(X.ret)}">${sgn(X.ret, 1)}%</span> vs <span class="${cls(X.bret)}">${sgn(X.bret, 1)}%</span>`, body);
+}
 function heroData() {
   const tw = D.holdings.filter(h => h.market !== 'US');
   const live = LIVE && LIVE.hold && LIVE.at.slice(0, 10) > (D.quote_date || '');
@@ -557,6 +666,7 @@ function heroCard() {
   return `<div class="card">${top}
     <div class="tiles">${tiles}</div>
     ${ix ? `<div class="mline">${ix}</div>` : ''}
+    ${contribLine()}
     ${strong.length ? `<div class="mline"><span class="lbl">強勢</span>${strong.map(chip).join('')}${weak.length ? `<span class="lbl">弱勢</span>${weak.map(chip).join('')}` : ''}</div>` : ''}</div>`;
 }
 function holdRow(h) {
@@ -577,11 +687,13 @@ function holdRow(h) {
 function holdView() {
   if (holdDetail === null) holdDetail = LS.get('holdDetail', false);
   const held = new Set(D.holdings.map(h => h.code));
-  const w = watch().filter(c => !held.has(c));
-  const list = !D.holdings.length ? '' : holdDetail ? D.holdings.map(holdCard).join('') : `<div class="card">${D.holdings.map(holdRow).join('')}</div>`;
+  const w = watch().filter(c => !held.has(c)), hs = sortedHoldings();
+  const list = !D.holdings.length ? '' : holdDetail ? hs.map(holdCard).join('') : `<div class="card">${hs.map(holdRow).join('')}</div>`;
   return heroCard() + (holdDetail ? watchCard() : '')
     + `<div class="sec"><h2>持股</h2><span><button class="ghost" onclick="posEdit=!posEdit;render()">成本</button> <button class="ghost" onclick="holdDetail=!holdDetail;LS.set('holdDetail',holdDetail);render()">${holdDetail ? '精簡' : '詳細'}</button></span></div>`
+    + (D.holdings.length > 1 ? `<div style="margin:0 2px 8px">${sortSeg()}</div>` : '')
     + (posEdit ? posEditor() : '') + list
+    + eventsCard() + allocCard() + perfCard()
     + (w.length ? `<div class="sec"><h2>自選股</h2></div><div class="card list">${w.map(c => stockRow(c)).join('')}</div>` : '')
     + `<div class="hint">點股票看完整分析。盤中即時與族群細節在「族群」分頁；按「詳細」看大戶與法人。</div>`;
 }
@@ -839,6 +951,13 @@ function readout(s) {
   if (w.length >= 2) { const dd = w[w.length - 1][1] - w[w.length - 2][1]; if (Math.abs(dd) >= .2) t.push([dd > 0 ? 'up' : 'down', `400張大戶週${dd > 0 ? '增' : '減'} ${sgn(dd)}%`]); }
   return t;
 }
+function rangeBar(s, px) {
+  const h = s.h.slice(-60).filter(v => v != null), l = s.l.slice(-60).filter(v => v != null);
+  if (h.length < 10 || px == null) return '';
+  const hi = Math.max(...h, px), lo = Math.min(...l, px), pos = hi > lo ? (px - lo) / (hi - lo) * 100 : 50;
+  return `<div style="margin-top:10px"><div class="row small"><span class="muted">60 日低 ${fmt(lo)}</span><span class="muted">${px >= hi ? '在 60 日高點' : px <= lo ? '在 60 日低點' : '離高點 ' + fmt((px / hi - 1) * 100, 1) + '%'}</span><span class="muted">高 ${fmt(hi)}</span></div>
+    <div style="position:relative;height:6px;border-radius:3px;background:linear-gradient(90deg,#22c55e55,#ef444455);margin-top:4px"><div style="position:absolute;left:calc(${pos.toFixed(1)}% - 5px);top:-3px;width:10px;height:12px;border-radius:3px;background:var(--text)"></div></div></div>`;
+}
 function stockView(s) {
   const n = s.c.length, from = Math.max(0, n - range);
   const [cl, ci] = lastNum(s.c), prev = ci > 0 ? s.c[ci - 1] : null, pct = prev ? (cl - prev) / prev * 100 : null;
@@ -861,6 +980,8 @@ function stockView(s) {
   const rs = rsOf(s.code), chips = themeChips(s.code);
   const P = hold ? posOf(hold) : null;
   const sumF = lots(lastNum(s.f || [])[0]), sumT = lots(lastNum(s.t || [])[0]);
+  const ex = exdivOf(s.code).filter(e => e[0] >= (NW().today || tpeToday()))[0];
+  const exTag = ex ? `<div class="tags"><span class="tag info">${mdW(ex[0])} ${(ex[3] || '').includes('權') ? '除權' : '除息'}${ex[4] ? ` 現金 ${fmt(ex[4], 2)} 元` : ''}${P && ex[4] ? `，預估領 ${wan(ex[4] * P.shares)}` : ''}</span></div>` : '';
   return `<div class="card${hold ? ' held' : ''}">
     <div class="row"><div><span class="name" style="font-size:19px">${esc(s.name)}</span><span class="code">${s.code}・${s.market === 'otc' ? '上櫃' : '上市'}・${esc(s.industry || '')}</span></div>
       <button class="star ${starred ? 'on' : ''}" onclick="toggleWatch('${s.code}')">${starred ? '★ 自選' : '☆ 自選'}</button></div>
@@ -868,11 +989,12 @@ function stockView(s) {
       <span class="pill ${cls(live ? q.pct : pct)}" style="font-size:16px;padding:3px 10px">${sgn(live ? q.pct : pct)}%</span></div>
     <div class="kv" style="margin-top:8px"><div><small>開</small>${fmt(s.o[ci])}</div><div><small>高</small>${fmt(live ? q.high : s.h[ci])}</div><div><small>低</small>${fmt(live ? q.low : s.l[ci])}</div><div><small>量（張）</small>${fmt(live ? q.volume : s.v[ci], 0)}</div></div>
     ${P ? `<div class="kv" style="margin-top:6px"><div><small>股數</small>${fmt(P.shares, 0)}</div><div><small>均價${P.us ? '（美元）' : ''}</small>${P.cost ? fmt(P.cost) : '–'}</div><div><small>市值</small>${wan(P.value)}</div><div><small>損益</small><span class="${cls(P.pl)}">${P.pl == null ? '–' : sgnW(P.pl)}</span> <span class="${cls(P.plPct)}" style="font-size:11px">${P.plPct == null ? '' : sgn(P.plPct, 1) + '%'}</span></div></div>` : hold ? `<div class="muted small" style="margin-top:6px">還沒填成本：在持股頁按「成本」就能填。</div>` : ''}
-    ${tags ? `<div class="tags">${tags}</div>` : ''}
+    ${rangeBar(s, live ? q.price : cl)}
+    ${exTag}${tags ? `<div class="tags">${tags}</div>` : ''}
     ${rs != null || chips ? `<div class="mline">${rs != null ? `<span class="tag ${rs >= 80 ? 'up' : rs <= 20 ? 'down' : ''}">RS ${rs}</span>` : ''}${chips}</div>` : ''}</div>
   ${stockNewsCard(s.code)}
   <div class="card"><div class="chart-t"><b>K 線</b><span class="seg">${[60, 120].map(r => `<button class="${range === r ? 'on' : ''}" onclick="range=${r};render()">${r} 日</button>`).join('')}</span></div>
-    ${candleChart(s, from)}</div>
+    ${candleChart(s, from, P && !P.us ? P.cost : null)}</div>
   ${fold('ind', '技術指標', `KD ${fmt(lastNum(K_)[0], 0)}・RSI ${fmt(lastNum(R)[0], 0)}`, `<div class="chart-t"><b>KD（9）</b><span><i style="background:#f59e0b"></i>K ${fmt(lastNum(K_)[0], 1)}</span><span><i style="background:#60a5fa"></i>D ${fmt(lastNum(D_)[0], 1)}</span></div>
     ${lineChart([{data: cut(K_), color: '#f59e0b', w: 1.4}, {data: cut(D_), color: '#60a5fa', w: 1.4}], {h: 70, refs: [20, 80], d: 0})}
     <div class="chart-t"><b>RSI（14）</b><span>${fmt(lastNum(R)[0], 1)}</span></div>

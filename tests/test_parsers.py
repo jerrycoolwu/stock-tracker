@@ -397,3 +397,30 @@ class HoldingsCost(unittest.TestCase):
         import tracker
         h = tracker.parse_holdings('[{"code": "2330", "shares": "1,000", "cost": 580}]')
         self.assertEqual((h[0]["shares"], h[0]["cost"]), (1000.0, 580.0))
+
+
+class ExDividend(unittest.TestCase):
+    def test_both_markets(self):
+        from core import news
+        twse = [{"Date": "1151214", "Code": "2330", "Name": "台積電", "Exdividend": "息",
+                 "CashDividend": "5.000000", "StockDividendRatio": ""},
+                {"Date": "", "Code": "1234", "Name": "X", "Exdividend": "息"}]
+        tpex = [{"ExRrightsExDividendDate": "1151210", "SecuritiesCompanyCode": "1234", "CompanyName": "示範",
+                 "ExRrightsExDividend": "除權", "CashDividend": "0", "StockDividendRatio": "0.05"}]
+        a, b = news.parse_exdiv(twse), news.parse_exdiv(tpex)
+        self.assertEqual(len(a), 1)
+        self.assertEqual(a[0], {"date": "2026-12-14", "code": "2330", "name": "台積電", "kind": "息",
+                                "cash": 5.0, "stock": None})
+        self.assertEqual(b[0]["date"], "2026-12-10")
+        self.assertEqual(b[0]["kind"], "權")
+        self.assertIsNone(b[0]["cash"])
+        self.assertEqual(b[0]["stock"], 0.05)
+
+    def test_store_and_list(self):
+        import sqlite3
+        from core import news
+        con = sqlite3.connect(":memory:")
+        news.ensure(con)
+        con.execute("INSERT INTO exdiv VALUES ('2099-01-05','2317','鴻海','息',5.3,NULL)")
+        con.execute("INSERT INTO exdiv VALUES ('2000-01-05','2330','台積電','息',4.0,NULL)")
+        self.assertEqual(news.exdiv_list(con), [["2099-01-05", "2317", "鴻海", "息", 5.3, None]])

@@ -215,7 +215,7 @@ def step_us(con, cfg, log):
 STEPS = [("收盤行情", step_quotes), ("三大法人", step_inst), ("產業與類股指數", step_industry),
          ("集保股權分散", step_tdcc), ("融資融券", step_margin), ("借券賣出", step_sbl),
          ("外資持股比率", step_qfii), ("美股", step_us), ("產業新聞", news.step_news),
-         ("重大訊息", news.step_mops), ("月營收", news.step_revenue)]
+         ("重大訊息", news.step_mops), ("月營收", news.step_revenue), ("除權息預告", news.step_exdiv)]
 
 
 def run(con, cfg, log=print):

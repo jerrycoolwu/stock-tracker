@@ -22,6 +22,8 @@ GNEWS = "https://news.google.com/rss/search"
 YAHOO_MARKET = "https://tw.stock.yahoo.com/rss?category=tw-market"
 MATERIAL = {"tse": "https://openapi.twse.com.tw/v1/opendata/t187ap04_L",
             "otc": "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap04_O"}
+EXDIV = {"tse": "https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL",
+         "otc": "https://www.tpex.org.tw/openapi/v1/tpex_exright_prepost"}
 REVENUE = {"tse": "https://openapi.twse.com.tw/v1/opendata/t187ap05_L",
            "otc": "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O"}
 
@@ -38,6 +40,8 @@ CREATE TABLE IF NOT EXISTS revenue (ym TEXT, code TEXT, name TEXT, rev REAL, mom
   cum_yoy REAL, PRIMARY KEY(ym, code));
 CREATE INDEX IF NOT EXISTS revenue_code ON revenue(code, ym);
 CREATE INDEX IF NOT EXISTS news_ts ON news(ts);
+CREATE TABLE IF NOT EXISTS exdiv (date TEXT, code TEXT, name TEXT, kind TEXT, cash REAL, stock REAL,
+  PRIMARY KEY(date, code));
 """
 
 # 族群 -> Google 新聞搜尋字詞（可在 config.json 的 news_queries 覆寫或新增）
@@ -166,6 +170,27 @@ def parse_revenue(rows):
     return out
 
 
+def _kind(v):
+    v = str(v or "").replace("除", "").strip()
+    return v if v in ("息", "權", "權息") else ("權息" if "息" in v and "權" in v else v[:2])
+
+
+def parse_exdiv(rows):
+    """除權息預告：上市 TWT48U_ALL 與上櫃 tpex_exright_prepost 兩種格式都收。"""
+    out = []
+    for r in rows or []:
+        code = str(_pick(r, "Code", "SecuritiesCompanyCode", "股票代號") or "").strip()
+        day = roc_date(_pick(r, "Date", "ExRrightsExDividendDate"))
+        if not code or not re.match(r"\d{4}-\d{2}-\d{2}$", day):
+            continue
+        cash = _num(_pick(r, "CashDividend", "現金股利"))
+        stock = _num(_pick(r, "StockDividendRatio"))
+        out.append({"date": day, "code": code, "name": str(_pick(r, "Name", "CompanyName", "名稱") or "").strip(),
+                    "kind": _kind(_pick(r, "Exdividend", "ExRrightsExDividend", "除權息")),
+                    "cash": cash if cash and cash > 0 else None, "stock": stock if stock and stock > 0 else None})
+    return out
+
+
 # ------------------------------------------------------------------ fetch + save
 def fetch_gnews(q, when="2d"):
     txt = net.get_text(GNEWS, {"q": f"{q} when:{when}", "hl": "zh-TW", "gl": "TW", "ceid": "TW:zh-Hant"},
@@ -263,6 +288,34 @@ def step_revenue(con, cfg, log):
         raise net.FetchError("月營收兩個市場都失敗")
 
 
+def step_exdiv(con, cfg, log):
+    ensure(con)
+    got = 0
+    for mk, url in EXDIV.items():
+        try:
+            rows = parse_exdiv(net.get_json(url, retries=1))
+        except net.FetchError as e:
+            log(f"除權息預告失敗 {mk}：{e}")
+            continue
+        con.executemany("INSERT OR REPLACE INTO exdiv VALUES (:date,:code,:name,:kind,:cash,:stock)", rows)
+        got += 1
+        log(f"除權息預告 {mk}：{len(rows)} 筆")
+    old = (dt.date.fromisoformat(_today()) - dt.timedelta(days=60)).isoformat()
+    con.execute("DELETE FROM exdiv WHERE date < ?", (old,))
+    con.commit()
+    if not got:
+        raise net.FetchError("除權息預告兩個市場都失敗")
+
+
+def exdiv_list(con, days_back=7):
+    """近 7 天到未來所有已公告的除權息，依日期排。"""
+    ensure(con)
+    since = (dt.date.fromisoformat(_today()) - dt.timedelta(days=days_back)).isoformat()
+    return [[r[0], r[1], r[2], r[3], r[4], r[5]] for r in
+            con.execute("SELECT date, code, name, kind, cash, stock FROM exdiv WHERE date >= ? ORDER BY date, code",
+                        (since,))]
+
+
 # ------------------------------------------------------------------ page data
 def _matcher(M, rot, cfg):
     """Which stock names a headline mentions. Names of 3+ characters always
@@ -358,7 +411,8 @@ def build(con, cfg, M, rot):
             rev[r[0]] = [r[1], round(r[2], 2), _r(r[3]), _r(r[4]), _r(r[5]), 1 if high else 0]
     return {"at": time.strftime("%m-%d %H:%M", time.gmtime(now + 8 * 3600)), "market": market,
             "themes": themes, "rising": rising, "stocks": stocks, "heat_days": len(dates),
-            "mops": mops, "mops_recent": recent[:300], "revenue": rev, "revenue_ym": ym}
+            "mops": mops, "mops_recent": recent[:300], "revenue": rev, "revenue_ym": ym,
+            "exdiv": exdiv_list(con), "today": _today()}
 
 
 def _r(v):

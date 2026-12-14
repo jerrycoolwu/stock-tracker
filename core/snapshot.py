@@ -76,7 +76,8 @@ def collect(con, cfg):
     return {"generated": update.now_tpe().strftime("%Y-%m-%d %H:%M"),
             "quote_date": qdate, "tdcc_week": con.execute("SELECT max(date) FROM tdcc").fetchone()[0],
             "inst_date": con.execute("SELECT max(date) FROM inst").fetchone()[0],
-            "holdings": holds, "fx": _fx(con), "groups": groups, "industries": inds[:40], "industry_date": ind_date,
+            "holdings": holds, "fx": _fx(con),
+            "bench": {"name": "0050", "px": [[r["date"], r["close"]] for r in analytics.price_series(con, "0050", 60)]}, "groups": groups, "industries": inds[:40], "industry_date": ind_date,
             "sector_index": idx, "sector_date": idx_d}
 
 
