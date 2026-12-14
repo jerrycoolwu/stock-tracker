@@ -95,7 +95,7 @@ def show_rss(name, url):
         print("   ITEM", it[:500].replace("\n", " "))
 
 
-def show_swagger(name, url):
+def show_swagger(name, url, keys=("重大訊息", "營業收入", "營收")):
     print(f"\n===== {name}")
     try:
         js = json.loads(net.get(url, timeout=40, retries=1).decode("utf-8-sig"))
@@ -105,9 +105,16 @@ def show_swagger(name, url):
     for path, ops in (js.get("paths") or {}).items():
         for op in ops.values():
             txt = json.dumps(op, ensure_ascii=False)
-            if any(k in txt for k in ("重大訊息", "營業收入", "營收")):
+            if any(k in txt for k in keys):
                 print("PATH", path, short(op.get("summary") or op.get("description"), 120))
 
+
+if os.environ.get("PROBE_SET") == "div":
+    show("twse_twt48u_open", "https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL")
+    show("twse_twt48u_rwd", "https://www.twse.com.tw/rwd/zh/exRight/TWT48U?response=json")
+    show_swagger("tpex_swagger", "https://www.tpex.org.tw/openapi/swagger.json", ("除權", "除息", "股利"))
+    show("tpex_exright", "https://www.tpex.org.tw/openapi/v1/tpex_exright_prepost")
+    sys.exit(0)
 
 if os.environ.get("PROBE_SET") == "us":
     show("cboe_hist", "https://cdn.cboe.com/api/global/delayed_quotes/charts/historical/SPY.json")
