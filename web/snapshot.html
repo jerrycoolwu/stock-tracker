@@ -63,6 +63,7 @@
   .sec { display:flex; justify-content:space-between; align-items:center; margin:14px 2px 6px; }
   .sec h2 { margin:0; font-size:16px; }
   .ghost { background:none; border:1px solid var(--line); color:var(--muted); border-radius:14px; padding:2px 10px; font-size:12px; }
+  .ghost:disabled { opacity:.35; }
   .al { display:flex; gap:8px; align-items:baseline; padding:5px 0; font-size:13px; }
   .al b { flex:none; } .al span { color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .more { display:none; margin-top:10px; } .card.open .more { display:block; }
@@ -989,10 +990,16 @@ function onAx(e) {
   const s = CACHE[curStock]; if (!s || s.error) return;
   const [kind, from, n, map] = el.dataset.ax.split(','), r = el.getBoundingClientRect();
   const k = axK(map, (e.clientX - r.left) / r.width * W, +n), d = axDates(s, kind)[+from + k];
-  if (d && !(PICK && PICK.d === d && e.type === 'pointermove')) pickDate(d);
+  if (d && !(PICK && PICK.d === d && e.type !== 'pointerdown')) pickDate(d, true);
 }
-function pickDate(d) { PICK = {code: curStock, d}; applyPick(); }
+function pickDate(d, fromChart = false) { PICK = {code: curStock, d, float: fromChart}; applyPick(); }
 function clearPick() { PICK = null; applyPick(); }
+function stepDay(delta) {
+  const s = CACHE[curStock]; if (!s) return;
+  const cur = PICK && PICK.code === curStock ? s.dates.indexOf(PICK.d) : s.dates.length - 1;
+  const i = Math.max(0, Math.min(s.dates.length - 1, cur + delta));
+  PICK = {code: curStock, d: s.dates[i], float: false}; applyPick();
+}
 function applyPick() {
   const s = CACHE[curStock], box = document.getElementById('kinfo');
   if (!s || s.error) return;
@@ -1005,9 +1012,14 @@ function applyPick() {
     if (ln) { ln.setAttribute('x1', x); ln.setAttribute('x2', x); }
   });
   document.querySelectorAll('#t-stock tr[data-d]').forEach(tr => tr.classList.toggle('pick', tr.dataset.d === d));
-  if (box) { box.innerHTML = d ? dayInfo(s, d) : ''; box.classList.toggle('hidden', !d); }
+  const day = d || s.dates[s.dates.length - 1], inl = document.getElementById('kday');
+  if (inl) inl.innerHTML = dayInfo(s, day, false);
+  // 點的是下面的圖、看不到上面那張卡時，才在底部浮出一份
+  let far = false;
+  if (inl && inl.getBoundingClientRect && PICK && PICK.float) { const r = inl.getBoundingClientRect(); far = r.bottom < 60 || r.top > (window.innerHeight || 800) - 80; }
+  if (box) { box.innerHTML = far ? dayInfo(s, day, true) : ''; box.classList.toggle('hidden', !far); }
 }
-function dayInfo(s, d) {
+function dayInfo(s, d, floating) {
   const I = indOf(s), pi = s.dates.indexOf(d), fi = (s.fdates || []).indexOf(d);
   const at = (a, i) => i >= 0 && a ? a[i] : null, prevOf = (a, i) => i > 0 && a ? a[i - 1] : null;
   const c = at(s.c, pi), pc = prevOf(s.c, pi), pct = c != null && pc ? (c / pc - 1) * 100 : null;
@@ -1024,7 +1036,9 @@ function dayInfo(s, d) {
     cell('融資', `${fmt(at(s.mf, fi), 0)} ${lots(dl(s.mf, fi))}`), cell('融券', `${fmt(at(s.ms, fi), 0)} ${lots(dl(s.ms, fi))}`), cell('借券', at(s.sb, fi) == null ? '–' : `${fmt(at(s.sb, fi), 0)} ${lots(dl(s.sb, fi))}`));
   if (wl) rows.push(cell(`大戶（${wl[0].slice(5)}）`, `${fmt(wl[1])}% <span class="${cls(wp ? wl[1] - wp[1] : 0)}">${wp ? sgn(wl[1] - wp[1]) : ''}</span>`));
   if (P && P.cost && c != null && !P.us) rows.push(cell('對成本', `<span class="${cls(c - P.cost)}">${sgn((c / P.cost - 1) * 100, 1)}%</span>`));
-  return `<div class="row"><b>${mdW(d)} ${d.slice(0, 4)}</b><span class="muted small">左右滑動圖表換一天 <button class="x" onclick="clearPick()">✕</button></span></div><div class="kv">${rows.join('')}</div>
+  const last = pi === s.dates.length - 1, first = pi <= 0;
+  const nav = `<span style="display:flex;gap:6px;align-items:center"><button class="ghost" ${first ? 'disabled' : ''} onclick="stepDay(-1)">‹ 前一天</button><button class="ghost" ${last ? 'disabled' : ''} onclick="stepDay(1)">後一天 ›</button>${floating ? '<button class="x" onclick="clearPick()">✕</button>' : last ? '' : '<button class="ghost" onclick="clearPick()">最新</button>'}</span>`;
+  return `<div class="row" style="gap:6px;flex-wrap:wrap"><b>${floating ? '' : '當日數值　'}${mdW(d)}</b>${nav}</div><div class="kv">${rows.join('')}</div>
     ${fi < 0 ? '<div class="muted small" style="margin-top:4px">法人、融資券只保留最近 60 天。</div>' : ''}`;
 }
 function dailyCard(s) {
@@ -1033,12 +1047,12 @@ function dailyCard(s) {
   for (let i = d0 - 1; i >= d0 - n; i--) {
     const d = s.dates[i], fi = fd.indexOf(d), c = s.c[i], pc = i > 0 ? s.c[i - 1] : null, pct = c != null && pc ? (c / pc - 1) * 100 : null;
     const mfd = fi > 0 && s.mf && s.mf[fi] != null && s.mf[fi - 1] != null ? s.mf[fi] - s.mf[fi - 1] : null;
-    rows += `<tr class="tap" data-d="${d}" onclick="pickDate('${d}')"><td>${d.slice(5).replace('-', '/')}</td><td class="${cls(pct)}">${fmt(c)}</td><td class="${cls(pct)}">${sgn(pct)}</td><td>${fmt(s.v[i], 0)}</td>
+    rows += `<tr class="tap" data-d="${d}" onclick="pickDate('${d}');document.getElementById('kday').scrollIntoView({block:'center',behavior:'smooth'})"><td>${d.slice(5).replace('-', '/')}</td><td class="${cls(pct)}">${fmt(c)}</td><td class="${cls(pct)}">${sgn(pct)}</td><td>${fmt(s.v[i], 0)}</td>
       <td>${fi >= 0 ? lots(s.f[fi]) : '–'}</td><td>${fi >= 0 ? lots(s.t[fi]) : '–'}</td><td>${lots(mfd)}</td></tr>`;
   }
   const more = s.c.length > 20 ? `<button class="ghost" style="margin-top:8px" onclick="event.stopPropagation();dailyN=${dailyN > 20 ? 20 : 60};render()">${dailyN > 20 ? '只看 20 天' : '看 60 天'}</button>` : '';
   return fold('daily', '每日明細', `近 ${n} 天`, `<div style="overflow-x:auto"><table style="font-size:12px"><tr><th>日期</th><th>收盤</th><th>漲跌%</th><th>量</th><th>外資</th><th>投信</th><th>融資</th></tr>${rows}</table></div>${more}
-    <div class="hint" style="text-align:left">外資、投信、融資的單位是張，融資是當天增減。點任一列，或在圖上點、左右滑，下方會顯示那天的完整數值。</div>`, true);
+    <div class="hint" style="text-align:left">外資、投信、融資的單位是張，融資是當天增減。點任一列，上面的「當日數值」就會換成那一天。</div>`, true);
 }
 function stockView(s) {
   const n = s.c.length, from = Math.max(0, n - range);
@@ -1077,7 +1091,8 @@ function stockView(s) {
   ${stockNewsCard(s.code)}
   <div class="card"><div class="chart-t"><b>K 線</b><span class="seg">${[60, 120].map(r => `<button class="${range === r ? 'on' : ''}" onclick="range=${r};render()">${r} 日</button>`).join('')}</span></div>
     ${candleChart(s, from, P && !P.us ? P.cost : null)}
-    <div class="muted small" style="margin-top:4px">在圖上點一下或左右滑，看那天的開高低收、指標和籌碼。</div></div>
+    <div class="muted small" style="margin-top:4px">按下面的「前一天／後一天」換日期，也可以直接點 K 線上的某一根。</div></div>
+  <div class="card" id="kday">${dayInfo(s, PICK && PICK.code === s.code && s.dates.includes(PICK.d) ? PICK.d : s.dates[s.dates.length - 1], false)}</div>
   ${dailyCard(s)}
   <div id="kinfo" class="kinfo hidden"></div>
   ${fold('ind', '技術指標', `KD ${fmt(lastNum(K_)[0], 0)}・RSI ${fmt(lastNum(R)[0], 0)}`, `<div class="chart-t"><b>KD（9）</b><span><i style="background:#f59e0b"></i>K ${fmt(lastNum(K_)[0], 1)}</span><span><i style="background:#60a5fa"></i>D ${fmt(lastNum(D_)[0], 1)}</span></div>
@@ -1152,7 +1167,7 @@ function render() {
 
 function show(data) {
   D = data;
-  if (!window.__ax) { window.__ax = 1; ['pointerdown', 'pointermove'].forEach(t => document.addEventListener(t, onAx)); }
+  if (!window.__ax) { window.__ax = 1; ['pointerdown', 'pointermove', 'click'].forEach(t => document.addEventListener(t, onAx)); }
   (D.stocks || []).forEach(r => BY[r[0]] = r);
   $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#sub').textContent = `收盤 ${(D.quote_date || '–').slice(5)}・集保週 ${(D.tdcc_week || '–').slice(5)}・更新 ${String(D.generated || '').slice(5)}`;
