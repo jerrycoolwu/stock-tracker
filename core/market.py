@@ -212,12 +212,78 @@ def _amt(lots, price):
     return lots * 1000 * price / 1e8 if lots is not None and price else None
 
 
+# ------------------------------------------------------------ 籌碼型態觀察清單
+PAT_DAYS = 10          # 看最近幾個交易日
+PAT_MIN_AVG_VALUE = 5e7  # 這段期間日均成交值至少 5000 萬，量太小的不列
+
+
+def _chg(a, b):
+    return (a / b - 1) * 100 if a is not None and b else None
+
+
+def flow_patterns(M, n=PAT_DAYS):
+    """兩種籌碼型態（只是找出來觀察，不是買賣建議）：
+    A 法人默默買：三大法人合計 n 日內多數天買超、累計買超明顯且後半段比前半段買得多，
+      融資餘額減少，股價持平或下跌（n 日漲跌 -15% ~ +3%）。
+    B 沒人追也漲：股價 n 日漲 8% 以上、多數天收漲、站上月線，
+      三大法人沒有明顯買超、融資沒有增加，量能夠（日均成交值 ≥ 5000 萬且近 5 日量不縮）。"""
+    S = M["S"]
+    m = len(M["fdates"])
+    A, B = [], []
+    if m < n + 1 or len(M["dates"]) < n + 1:
+        return A, B
+    for c, s in S.items():
+        cl = s["c"]
+        if any(x is None for x in cl[-(n + 1):]):
+            continue
+        val = [x or 0 for x in s["val"][-n:]]
+        avg_val = sum(val) / n
+        if avg_val < PAT_MIN_AVG_VALUE:
+            continue
+        inst = [None if all(s[k][i] is None for k in "ftd") else sum(s[k][i] or 0 for k in "ftd")
+                for i in range(m - n, m)]
+        if sum(x is None for x in inst) > 2:
+            continue
+        inst = [x or 0 for x in inst]
+        net = sum(inst)
+        vol = sum(x or 0 for x in s["v"][-n:]) or 1
+        share = net / vol * 100                 # 法人買超占這段成交量 %
+        buy_days = sum(1 for x in inst if x > 0)
+        half = n // 2
+        mf0, mf1 = s["mf"][-(n + 1)], s["mf"][-1]
+        dmf = mf1 - mf0 if mf0 is not None and mf1 is not None else None
+        pc = _chg(cl[-1], cl[-(n + 1)])
+        up_days = sum(1 for i in range(-n, 0) if cl[i] > cl[i - 1])
+        mf_txt = f"融資 {dmf:+,.0f} 張" if dmf is not None else "沒有融資資料"
+        if (buy_days >= n * 0.6 and share >= 5 and sum(inst[half:]) >= sum(inst[:half]) and sum(inst[half:]) > 0
+                and dmf is not None and dmf < 0 and -15 <= pc <= 3):
+            amt = _amt(net, cl[-1]) or 0
+            A.append(_row(M, c, f"法人 {n} 日買 {net:+,} 張（{buy_days} 天買、占量 {share:.0f}%）｜{mf_txt}｜股價 {pc:+.1f}%",
+                          amt))
+        ma20 = sma(cl, 20)[-1]
+        v5 = sum(x or 0 for x in s["v"][-5:]) / 5
+        v20 = sum(x or 0 for x in s["v"][-20:]) / max(1, min(20, len(s["v"])))
+        mf_ok = dmf is None or dmf <= max(50, abs(mf0 or 0) * 0.02)
+        if (pc >= 8 and up_days >= n * 0.6 and ma20 and cl[-1] > ma20 and share <= 2 and mf_ok and v5 >= v20 * 0.9):
+            B.append(_row(M, c, f"{n} 日漲 {pc:+.1f}%（{up_days} 天收漲）｜法人 {net:+,} 張｜{mf_txt}｜日均 {avg_val / 1e8:.1f} 億",
+                          pc))
+    return _top(A, 30), _top(B, 30)
+
+
 def screens(M):
     S, out = M["S"], []
     codes = list(S)
 
     def sec(key, title, note, lists):
         out.append({"key": key, "title": title, "note": note, "lists": lists})
+
+    # ---- 籌碼型態觀察清單
+    A, B = flow_patterns(M)
+    if len(M["fdates"]) > PAT_DAYS:
+        sec("pattern", "籌碼觀察", f"看最近 {PAT_DAYS} 個交易日（{M['fdates'][-PAT_DAYS]} 起），日均成交值 5000 萬以上。"
+            "只是挑出值得觀察的型態，不是買賣建議。", [
+                {"title": "法人一直買、融資減少、股價沒漲", "rows": A},
+                {"title": "股價一直漲、法人融資都沒追、量夠", "rows": B}])
 
     # ---- 法人
     have_inst = any(S[c]["f"][-1] is not None for c in codes)

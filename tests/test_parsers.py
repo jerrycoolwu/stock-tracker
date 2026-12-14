@@ -504,3 +504,35 @@ class BareUsTicker(unittest.TestCase):
         self.assertEqual([x.get("market", "TW") for x in h], ["TW", "US", "US", "TW", "TW"])
         self.assertEqual(h[1], {"code": "AAPL", "name": "AAPL", "market": "US"})
         self.assertEqual(h[4]["shares"], 1000.0)
+
+
+class FlowPatterns(unittest.TestCase):
+    def _m(self):
+        from core import market
+        n = 30
+        dates = [f"2026-11-{i + 1:02d}" for i in range(n)]
+
+        def stock(cl, inst, mf, vol=5000):
+            return {"o": cl, "h": cl, "l": cl, "c": cl, "v": [vol] * n, "val": [vol * 1000 * x for x in cl],
+                    "pct": [0] * n, "f": inst, "t": [0] * n, "d": [0] * n, "mf": mf, "ms": [0] * n,
+                    "sb": [None] * n, "ss": [None] * n}
+        flat = [100 - i * 0.1 for i in range(n)]
+        rise = [100 * 1.015 ** i for i in range(n)]
+        S = {"2330": stock(flat, [0] * 20 + [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000],
+                           [5000 - i * 20 for i in range(n)]),
+             "2317": stock(rise, [0] * n, [3000] * n),
+             "1234": stock(flat, [0] * n, [3000] * n)}
+        return market, {"S": S, "dates": dates, "fdates": dates, "names": {c: c for c in S}}
+
+    def test_patterns(self):
+        market, M = self._m()
+        A, B = market.flow_patterns(M)
+        self.assertEqual([r["code"] for r in A], ["2330"])
+        self.assertEqual([r["code"] for r in B], ["2317"])
+        self.assertIn("融資 -200 張", A[0]["m"])
+
+    def test_screen_section(self):
+        market, M = self._m()
+        sec = market.screens({**M, "week_dates": [], "weeks": {}})[0]
+        self.assertEqual(sec["key"], "pattern")
+        self.assertEqual(len(sec["lists"]), 2)

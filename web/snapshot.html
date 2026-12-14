@@ -970,7 +970,16 @@ function rankView() {
   return breadthCard() + `<div class="chips">${S.map(s => `<button class="${s.key === sec.key ? 'on' : ''}" onclick="rankSec='${s.key}';render()">${s.title}</button>`).join('')}</div>
     <div class="muted small" style="margin:0 2px 8px">${esc(sec.note)}</div>` +
     sec.lists.map((l, i) => fold('rank:' + sec.key + ':' + i, esc(l.title), l.rows.length + ' 檔',
-      `<div class="list">${l.rows.length ? l.rows.map(r => stockRow(r.code, r.m)).join('') : '<div class="muted small">今天沒有符合的股票</div>'}</div>`, i < 2)).join('');
+      `<div class="list">${l.rows.length ? l.rows.map(r => stockRow(r.code, r.m)).join('') : '<div class="muted small">今天沒有符合的股票</div>'}</div>`
+      + (sec.key === 'pattern' && l.rows.length ? addAllBtn(l.rows.map(r => r.code)) : ''), i < 2)).join('');
+}
+function addAllBtn(codes) {
+  const w = watch(), left = codes.filter(c => !w.includes(c));
+  return `<div style="margin-top:8px">${left.length ? `<button class="ghost" onclick="addAllWatch('${left.join(',')}')">☆ 這 ${left.length} 檔加入自選股</button>` : '<span class="muted small">這些都已在自選股（查股票頁）</span>'}</div>`;
+}
+function addAllWatch(s) {
+  const add = s.split(',').filter(c => /^[0-9A-Z]{4,6}$/.test(c)), w = watch();
+  LS.set('watch', [...add.filter(c => !w.includes(c)), ...w]); render();
 }
 // ---------- 主流族群 (rotation) ----------
 let rotSeg = 'rank', heatBy = 'r1', flowBy = 'inst5', curTheme = null, rotAll = false;
