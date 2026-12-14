@@ -44,6 +44,27 @@
   .refresh { margin-left:auto; background:none; border:1px solid var(--line); color:var(--text); border-radius:16px; padding:3px 12px; font-size:13px; }
   .wl { padding:7px 0; border-top:1px solid var(--line); } .wl:first-of-type { border-top:0; }
   .live-px { font-size:11px; color:var(--accent); }
+  .hero-top { display:flex; justify-content:space-between; align-items:flex-end; gap:10px; }
+  .hero-big { font-size:30px; font-weight:700; line-height:1.1; font-variant-numeric:tabular-nums; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(64px,1fr)); gap:4px; margin-top:10px; }
+  .tile { border-radius:8px; padding:6px 3px; text-align:center; font-size:11px; color:#fff; line-height:1.25; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .tile b { display:block; font-size:13px; font-variant-numeric:tabular-nums; }
+  .mline { display:flex; gap:6px; align-items:center; flex-wrap:nowrap; overflow-x:auto; margin-top:8px; font-size:12px; }
+  .mline .lbl { color:var(--muted); flex:none; }
+  .mline .tag { flex:none; margin:0; }
+  .hrow { display:grid; grid-template-columns:minmax(0,1fr) 64px 86px; align-items:center; gap:8px; padding:9px 0; border-top:1px solid var(--line); }
+  .hrow:first-child { border-top:0; padding-top:2px; }
+  .hrow .nm { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .hrow .note { font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .hrow .note.warn { color:#fbbf24; }
+  .pill { display:inline-block; min-width:62px; text-align:center; border-radius:6px; padding:1px 6px; font-size:13px; font-weight:600; color:#fff; background:#3a4250; font-variant-numeric:tabular-nums; }
+  .pill.up { background:#b91c1c; color:#fff; } .pill.down { background:#15803d; color:#fff; }
+  .hrow .pr { text-align:right; font-variant-numeric:tabular-nums; font-size:14px; }
+  .sec { display:flex; justify-content:space-between; align-items:center; margin:14px 2px 6px; }
+  .sec h2 { margin:0; font-size:16px; }
+  .ghost { background:none; border:1px solid var(--line); color:var(--muted); border-radius:14px; padding:2px 10px; font-size:12px; }
+  .al { display:flex; gap:8px; align-items:baseline; padding:5px 0; font-size:13px; }
+  .al b { flex:none; } .al span { color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .more { display:none; margin-top:10px; } .card.open .more { display:block; }
   .chart-t { color:var(--muted); font-size:12px; margin:12px 0 2px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
   .chart-t b { color:var(--text); font-weight:600; font-size:13px; }
@@ -458,12 +479,67 @@ function digestCard() {
   const alerts = D.holdings.filter(h => (mo[h.code] || []).some(m => m[0] === d0)).map(h => `<span class="tag tap" onclick="openStock('${h.code}')">${esc(h.name)}</span>`).join('');
   return body || mine ? `<div class="card"><b>今日重點</b>${body}${mine ? `<div style="margin-top:8px"><span class="muted small">你的持股 </span>${mine}</div>` : ''}${alerts ? `<div style="margin-top:6px"><span class="muted small">持股有新的重大訊息 </span>${alerts}</div>` : ''}</div>` : '';
 }
+let holdDetail = null, alertAll = false;
+function heroData() {
+  const tw = D.holdings.filter(h => h.market !== 'US');
+  const live = LIVE && LIVE.hold && LIVE.at.slice(0, 10) > (D.quote_date || '');
+  const pick = h => { if (h.market === 'US') return h.pct; const q = live && LIVE.hold[h.code]; return q ? q.pct : h.pct; };
+  const ps = tw.map(pick).filter(v => v != null);
+  return {live, pick, avg: ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : null,
+          up: ps.filter(v => v > 0).length, down: ps.filter(v => v < 0).length,
+          alerts: tw.filter(h => watchOf(h.code).some(t => t[0] === 'down' || t[0] === 'warn')).length,
+          label: live ? '盤中 ' + (LIVE.time || LIVE.at.slice(11)).slice(0, 5) : (D.quote_date || '').slice(5).replace('-', '/') + ' 收盤'};
+}
+function heroCard() {
+  if (!D.holdings.length) return '<div class="card muted small">還沒有持股清單（GitHub 密鑰 TRACKER_HOLDINGS）。</div>';
+  const H = heroData();
+  const tiles = D.holdings.map(h => { const v = H.pick(h); return `<div class="tile ${h.market === 'US' ? '' : 'tap'}" style="background:${heatColor(v, 5)}" ${h.market === 'US' ? '' : `onclick="openStock('${h.code}')"`}>${esc(h.name)}<b>${v == null ? '–' : sgn(v, 1) + '%'}</b></div>`; }).join('');
+  const L = LIVE && LIVE.index && Object.keys(LIVE.index).length && LIVE.at.slice(0, 10) >= (D.quote_date || '') ? LIVE.index : null;
+  const ix = L ? Object.entries(L).map(([k, v]) => `<span class="lbl">${k.replace('指數', '')}</span><b>${fmt(v.price, 0)}</b><span class="${cls(v.pct)}">${sgn(v.pct)}%</span>`).join('<span class="lbl">・</span>')
+    : D.breadth ? `<span class="lbl">上市櫃</span><span class="up">漲 ${D.breadth.up}</span><span class="down">跌 ${D.breadth.down}</span><span class="lbl">成交 ${fmt(D.breadth.value_e8, 0)} 億</span>` : '';
+  const R = D.rotation, G = H.live && LIVE.groups && LIVE.groups.length ? LIVE.groups : null;
+  const strong = G ? G.slice(0, 3).map(g => [g.name, g.avg]) : R ? R.themes.slice(0, 3).map(t => [t.name, t.r1]) : [];
+  const weak = G ? G.slice(-2).reverse().map(g => [g.name, g.avg]) : [];
+  const chip = ([n, v]) => `<span class="tag tap ${cls(v)}" onclick="openTheme('${esc(n)}')">${esc(n)} ${sgn(v, 1)}%</span>`;
+  return `<div class="card"><div class="hero-top"><div><div class="muted small">持股平均・${esc(H.label)}</div>
+      <div class="hero-big ${cls(H.avg)}">${H.avg == null ? '–' : sgn(H.avg) + '%'}</div></div>
+      <div class="small" style="text-align:right"><span class="up">${H.up} 漲</span>　<span class="down">${H.down} 跌</span>${H.alerts ? `<div class="tag warn" style="margin:4px 0 0">${H.alerts} 檔要留意</div>` : ''}</div></div>
+    <div class="tiles">${tiles}</div>
+    ${ix ? `<div class="mline">${ix}</div>` : ''}
+    ${strong.length ? `<div class="mline"><span class="lbl">強勢</span>${strong.map(chip).join('')}${weak.length ? `<span class="lbl">弱勢</span>${weak.map(chip).join('')}` : ''}</div>` : ''}</div>`;
+}
+function alertCard() {
+  const rows = D.holdings.filter(h => h.market !== 'US').map(h => [h, watchOf(h.code).filter(t => t[0] === 'down' || t[0] === 'warn')]).filter(r => r[1].length);
+  if (!rows.length) return D.watch ? '<div class="card small muted">持股今天沒有需要留意的警訊。</div>' : '';
+  rows.sort((a, b) => b[1].length - a[1].length);
+  const show = alertAll ? rows : rows.slice(0, 4);
+  return `<div class="card"><div class="row"><b>要留意</b><span class="muted small">${rows.length} 檔</span></div>
+    ${show.map(([h, it]) => `<div class="al tap" onclick="openStock('${h.code}')"><b>${esc(h.name)}</b><span>${esc(it[0][1])}${it.length > 1 ? '・' + esc(it[1][1]) : ''}${it.length > 2 ? ` 等 ${it.length} 項` : ''}</span></div>`).join('')}
+    ${rows.length > 4 ? `<div class="hint tap" onclick="alertAll=!alertAll;render()">${alertAll ? '收起' : '還有 ' + (rows.length - 4) + ' 檔 ▾'}</div>` : ''}</div>`;
+}
+function holdRow(h) {
+  const H = heroData(), us = h.market === 'US';
+  const q = !us && H.live ? LIVE.hold[h.code] : null;
+  const price = q ? q.price : h.price, pct = q ? q.pct : h.pct;
+  const w = us ? [] : watchOf(h.code), first = w[0];
+  const note = us ? `<span class="muted">美股・${esc(h.price_date || '沒抓到價格')}</span>`
+    : first ? `<span class="${first[0] === 'up' ? 'up' : first[0] === 'down' ? 'down' : first[0] === 'warn' ? '' : 'muted'}">${esc(first[1])}</span>`
+    : `<span class="muted">${esc(((D.rotation && D.rotation.code_themes || {})[h.code] || [])[0] || '')}</span>`;
+  const series = us ? (h.us || []).map(x => x.close) : (h.px || []).map(x => x.close);
+  return `<div class="hrow ${us ? '' : 'tap'}" ${us ? '' : `onclick="openStock('${h.code}')"`}>
+    <div><div class="nm">${esc(h.name)} <span class="code">${esc(h.code)}</span></div><div class="note ${first && first[0] === 'warn' ? 'warn' : ''}">${note}</div></div>
+    <div>${spark(series.slice(-30), null, 64, 26)}</div>
+    <div class="pr">${fmt(price)}<br><span class="pill ${cls(pct)}">${pct == null ? '–' : sgn(pct) + '%'}</span></div></div>`;
+}
 function holdView() {
+  if (holdDetail === null) holdDetail = LS.get('holdDetail', false);
   const held = new Set(D.holdings.map(h => h.code));
   const w = watch().filter(c => !held.has(c));
-  return liveCard() + watchCard() + breadthCard() + digestCard() + `<h2>持股</h2>` + (D.holdings.length ? D.holdings.map(holdCard).join('') : '<div class="card muted small">還沒有持股清單（GitHub 密鑰 TRACKER_HOLDINGS）。</div>')
-    + `<h2>自選股（存在這台手機）</h2><div class="card list">` + (w.length ? w.map(c => stockRow(c)).join('') : '<div class="muted small">在個股頁按「☆ 自選」就會出現在這裡。</div>') + '</div>'
-    + `<div class="hint">點股票看完整分析。400張大戶＝集保 400 張以上持股比（週資料），法人單位：張。</div>`;
+  const list = !D.holdings.length ? '' : holdDetail ? D.holdings.map(holdCard).join('') : `<div class="card">${D.holdings.map(holdRow).join('')}</div>`;
+  return heroCard() + (holdDetail ? watchCard() : '')
+    + `<div class="sec"><h2>持股</h2><button class="ghost" onclick="holdDetail=!holdDetail;LS.set('holdDetail',holdDetail);render()">${holdDetail ? '精簡' : '詳細'}</button></div>` + list
+    + (w.length ? `<div class="sec"><h2>自選股</h2></div><div class="card list">${w.map(c => stockRow(c)).join('')}</div>` : '')
+    + `<div class="hint">點股票看完整分析。盤中即時與族群細節在「族群」分頁；按「詳細」看大戶與法人。</div>`;
 }
 function findView() {
   const recent = LS.get('recent', []);
@@ -815,7 +891,7 @@ function render() {
   if (curTab === 'hold') el.innerHTML = holdView();
   if (curTab === 'find') { if (!el.innerHTML) { el.innerHTML = findView(); $('#q').oninput = e => doSearch(e.target.value); } }
   if (curTab === 'rank') el.innerHTML = rankView();
-  if (curTab === 'group') el.innerHTML = groupView();
+  if (curTab === 'group') el.innerHTML = liveCard() + digestCard() + groupView();
   if (curTab === 'news') el.innerHTML = newsView();
 }
 
@@ -823,7 +899,7 @@ function show(data) {
   D = data;
   (D.stocks || []).forEach(r => BY[r[0]] = r);
   $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
-  $('#sub').textContent = `收盤 ${D.quote_date || '–'}・法人 ${D.inst_date || '–'}・集保週 ${D.tdcc_week || '–'}・更新 ${D.generated}`;
+  $('#sub').textContent = `收盤 ${(D.quote_date || '–').slice(5)}・集保週 ${(D.tdcc_week || '–').slice(5)}・更新 ${String(D.generated || '').slice(5)}`;
   $('#demoNote').classList.toggle('hidden', !D.demo);
   document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => {
     curTab = b.dataset.t; if (curStock || curTheme) { curStock = null; curTheme = null; history.pushState({}, '', '#'); } render(); window.scrollTo(0, 0);
