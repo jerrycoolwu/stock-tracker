@@ -30,18 +30,25 @@ def _keys(codes):
     return out
 
 
-def fetch(keys, batch=40):
+def fetch(keys, batch=40, max_bad_in_row=3):
+    # Short timeout and one retry: with net.get's defaults (30 s x 3 tries) a slow or
+    # blocking MIS could outlast the job's 10-minute limit and nothing would be pushed.
     got = {}
-    bad = 0
+    bad = in_row = 0
     for i in range(0, len(keys), batch):
         part = "|".join(keys[i:i + batch])
         try:
             js = net.get_json(sources.MIS_URL, {"ex_ch": part, "json": "1", "delay": "0",
                                                 "_": str(int(time.time() * 1000))},
-                              referer="https://mis.twse.com.tw/stock/index.jsp")
+                              referer="https://mis.twse.com.tw/stock/index.jsp", timeout=10, retries=1)
         except net.FetchError:
             bad += 1
+            in_row += 1
+            if in_row >= max_bad_in_row:  # MIS is down or blocking us: give up early
+                bad += len(range(i + batch, len(keys), batch))
+                break
             continue
+        in_row = 0
         got.update(sources.parse_mis(js))
     return got, bad
 
@@ -63,8 +70,13 @@ def build(cfg, quotes):
     groups.sort(key=lambda g: -g["avg"])
     idx = {name: {"price": quotes[c]["price"], "pct": round(quotes[c]["pct"], 2)}
            for c, name in (("t00", "加權指數"), ("o00", "櫃買指數")) if c in quotes}
-    times = sorted(q["time"] for c, q in quotes.items() if q.get("time") and c not in ("t00", "o00"))
-    return {"at": update.now_tpe().strftime("%Y-%m-%d %H:%M"), "time": times[-1] if times else "",
+    stocks = [q for c, q in quotes.items() if c not in ("t00", "o00")]
+    times = sorted(q["time"] for q in stocks if q.get("time"))
+    dates = sorted(q["date"] for q in stocks if q.get("date"))
+    # "date" is the trading day of the quotes (MIS 'd'), not the run day: on a market
+    # holiday or before the open MIS still serves the previous session.
+    return {"at": update.now_tpe().strftime("%Y-%m-%d %H:%M"), "date": dates[-1] if dates else "",
+            "time": times[-1] if times else "",
             "index": idx, "hold": {c: {k: q[k] for k in ("price", "pct", "high", "low", "volume", "ref", "time")}
                                    for c, q in hold.items()},
             "hold_missing": len(hold_codes) - len(hold), "groups": groups}
@@ -84,7 +96,7 @@ def main(out_path):
     data = build(cfg, quotes)
     print(f"即時報價：{len(quotes) - len(data['index'])} 檔，指數 {len(data['index'])} 個，失敗批次 {bad}，族群 {len(data['groups'])} 個，"
           f"持股缺價 {data['hold_missing']} 檔，資料時間 {data['time']}")
-    if not quotes:
+    if len(quotes) <= len(data["index"]):  # nothing but the indices: keep the last good file
         print("::error::沒有抓到即時報價")
         return 1
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)

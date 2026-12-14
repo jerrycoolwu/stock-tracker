@@ -433,7 +433,8 @@ def revenue_screen(M, rev, rs):
     strong = sorted([x for x in have if x[1][3] is not None and x[1][3] >= 20 and (rs.get(x[0]) or 0) >= 80],
                     key=lambda x: -(rs.get(x[0]) or 0))[:20]
     high = [x for x in have if x[1][5]][:30]
-    fmt = lambda v: f"月營收 {v[1]:,.1f} 億・年增 {v[3]:+.1f}%・月增 {v[2]:+.1f}%" if v[2] is not None else f"月營收 {v[1]:,.1f} 億・年增 {v[3]:+.1f}%"  # noqa: E731
+    fmt = lambda v: (f"月營收 {v[1]:,.1f} 億" + (f"・年增 {v[3]:+.1f}%" if v[3] is not None else "")  # noqa: E731
+                     + (f"・月增 {v[2]:+.1f}%" if v[2] is not None else ""))
     ym = max(v[0] for _, v in have) if have else ""
     lists = [{"title": "營收年增最多（成交值 1 億以上）", "rows": [row(c, fmt(v)) for c, v in yoy]},
              {"title": "累計營收年增最多（成交值 1 億以上）", "rows": [row(c, f"今年累計年增 {v[4]:+.1f}%・月營收 {v[1]:,.1f} 億") for c, v in cum]},

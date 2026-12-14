@@ -453,3 +453,54 @@ class KSignal(unittest.TestCase):
         dates = [f"2026-01-{i + 1:02d}" if i < 31 else f"2026-02-{i - 30:02d}" for i in range(len(rows))]
         sig = ksignal.signals(s, dates)
         self.assertTrue(any(t == "up" and "晨星" in x for t, x in sig), sig)
+
+
+class ShortHistory(unittest.TestCase):
+    """The first runs (or a run after a source outage) may have only a few
+    trading days; the page must still build."""
+
+    @staticmethod
+    def _M(n):
+        from core import market  # noqa: F401
+        S, names = {}, {}
+        for k, code in enumerate(["2330", "2317", "1234"]):
+            c = [100.0 + k + i for i in range(n)]
+            S[code] = {"o": c[:], "h": [x + 1 for x in c], "l": [x - 1 for x in c], "c": c, "v": [1000] * n,
+                       "val": [5e8] * n, "pct": [None] + [1.0] * (n - 1),
+                       "f": [10] * n, "t": [5] * n, "d": [0] * n, "mf": [None] * n, "ms": [None] * n,
+                       "sb": [None] * n, "ss": [None] * n}
+            names[code] = "n" + code
+        return {"dates": [f"2026-12-{i + 1:02d}" for i in range(n)], "fdates": [f"2026-12-{i + 1:02d}" for i in range(n)],
+                "S": S, "E": {}, "names": names, "mkt": {}, "ind": {}, "qfii": {}, "qfii_date": None,
+                "weeks": {}, "week_dates": []}
+
+    def test_rotation_fewer_days_than_grid(self):
+        from core import rotation
+        R = rotation.build(self._M(5), {"themes": {"g": ["2330", "2317", "1234"]}})
+        self.assertEqual(len(R["themes"][0]["dranks"]), 5)
+        self.assertEqual(len(R["dates"]), 5)
+
+    def test_screens_one_day(self):
+        from core import market
+        keys = [s["key"] for s in market.screens(self._M(1))]
+        self.assertIn("tech", keys)
+
+
+class RevenueScreen(unittest.TestCase):
+    def test_high_without_yoy(self):
+        from core import news
+        M = {"S": {"2330": {"val": [5e8]}, "1234": {"val": [5e8]}}}
+        rev = {"2330": ["2026-11", 10.0, None, None, None, 1], "1234": ["2026-11", 5.0, 1.0, 25.0, 3.0, 1]}
+        scr = news.revenue_screen(M, rev, {"1234": 85})
+        high = [x for x in scr["lists"] if "創新高" in x["title"]][0]["rows"]
+        self.assertEqual({r["code"] for r in high}, {"2330", "1234"})
+        self.assertNotIn("None", high[0]["m"] + high[1]["m"])
+
+
+class BareUsTicker(unittest.TestCase):
+    def test_letters_only_code_is_us(self):
+        import tracker
+        h = tracker.parse_holdings("2330:1000:580,AAPL,BRK.B:US:2:400,0050,00679B:1000:30")
+        self.assertEqual([x.get("market", "TW") for x in h], ["TW", "US", "US", "TW", "TW"])
+        self.assertEqual(h[1], {"code": "AAPL", "name": "AAPL", "market": "US"})
+        self.assertEqual(h[4]["shares"], 1000.0)

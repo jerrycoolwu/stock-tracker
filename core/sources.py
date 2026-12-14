@@ -309,14 +309,23 @@ def fetch_sector_index():
 MIS_URL = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
 
 
+def _mis_date(d):
+    """MIS 'd' is '20261214' -> '2026-12-14' ('' if missing)."""
+    d = str(d or "")
+    return f"{d[:4]}-{d[4:6]}-{d[6:8]}" if len(d) == 8 and d.isdigit() else ""
+
+
 def parse_mis(js):
     out = {}
     for m in (js or {}).get("msgArray", []):
         y = num(m.get("y"))
         p = num(m.get("z"))
-        if p is None:  # no trade in this snapshot: use best bid, else ref
+        if p is None:  # no trade in this 5-second snapshot: last trade (pz), best bid, best ask, else ref
+            p = num(m.get("pz")) or None
+        if p is None:
             bids = [num(x) for x in str(m.get("b", "")).split("_") if num(x)]
-            p = bids[0] if bids else y
+            asks = [num(x) for x in str(m.get("a", "")).split("_") if num(x)]
+            p = bids[0] if bids else asks[0] if asks else y  # ask only: locked at limit-down
         vol = num(m.get("v")) or 0  # 張
         if y is None or p is None:
             continue
@@ -325,7 +334,8 @@ def parse_mis(js):
                            "pct": (p - y) / y * 100 if y else 0.0,
                            "volume": vol, "value": p * vol * 1000,
                            "high": num(m.get("h")), "low": num(m.get("l")),
-                           "limit_up": num(m.get("u")), "time": m.get("t", "")}
+                           "limit_up": num(m.get("u")), "time": m.get("t", ""),
+                           "date": _mis_date(m.get("d"))}
     return out
 
 

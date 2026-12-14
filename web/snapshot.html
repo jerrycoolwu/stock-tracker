@@ -81,7 +81,7 @@
   th { color:var(--muted); font-weight:500; font-size:12px; }
   td:first-child, th:first-child { text-align:left; }
   h2 { font-size:14px; color:var(--muted); font-weight:500; margin:14px 2px 8px; }
-  .chips { display:flex; gap:6px; overflow-x:auto; padding:2px 0 8px; position:sticky; top:52px; background:var(--bg); z-index:4; }
+  .chips { display:flex; gap:6px; overflow-x:auto; padding:2px 0 8px; position:sticky; top:calc(52px + env(safe-area-inset-top)); background:var(--bg); z-index:4; }
   .chips button { flex:none; background:var(--panel); border:1px solid var(--line); color:var(--muted); border-radius:16px; padding:5px 12px; font-size:13px; }
   .chips button.on { color:var(--text); border-color:var(--accent); }
   .list .it { display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); cursor:pointer; }
@@ -114,6 +114,35 @@
   .news-it { padding:8px 0; border-bottom:1px solid var(--line); } .news-it:last-child { border-bottom:0; }
   .news-it .m { color:var(--muted); font-size:12px; margin-top:2px; }
   .foot { color:var(--muted); font-size:11px; text-align:center; margin:16px 0 4px; }
+  /* ---- 手機介面補強（今天重點、可點提示、分頁列、標題列價格、資料新舊） ---- */
+  body { font-variant-numeric:tabular-nums; }
+  .card, #ui-ksig, #ui-list { scroll-margin-top:76px; }
+  .today { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:8px; margin-bottom:10px; }
+  .today-c { position:relative; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:8px 18px 8px 10px; min-height:62px; min-width:0; }
+  .today-c small { display:block; color:var(--muted); font-size:11px; }
+  .today-c b { display:block; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .today-c span.s { display:block; font-size:12px; line-height:1.35; }
+  .hrow.tap, .list .it, .card.held.tap { position:relative; padding-right:18px; }
+  .card.held.tap { padding-right:26px; }
+  .hrow.tap::after, .list .it::after, .card.held.tap::after, .today-c::after { content:'›'; position:absolute; right:3px; top:50%; transform:translateY(-50%);
+    color:var(--muted); font-size:20px; line-height:1; opacity:.7; pointer-events:none; }
+  .card.held.tap::after { right:9px; top:20px; transform:none; }
+  .today-c::after { right:6px; }
+  .tap:active, .list .it:active, nav.tabs button:active { opacity:.65; }
+  nav.tabs { background:rgba(23,27,33,.96); backdrop-filter:blur(8px); }
+  nav.tabs button { position:relative; min-height:50px; font-size:13.5px; }
+  nav.tabs button.on { color:var(--accent); box-shadow:none; }
+  nav.tabs button.on::before { content:''; position:absolute; top:0; left:50%; width:28px; margin-left:-14px; height:3px; border-radius:0 0 3px 3px; background:var(--accent); }
+  #title { flex:1; min-width:0; display:flex; align-items:baseline; gap:6px; white-space:nowrap; overflow:hidden; }
+  #title .ttl-nm { overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  #title .ttl-px { margin-left:auto; flex:none; font-size:15px; font-weight:600; }
+  #title .ttl-px span { font-size:13px; margin-left:3px; }
+  @media (max-width:380px) { #title .code { display:none; } }
+  header .sub { display:flex; flex-wrap:wrap; gap:2px 8px; align-items:center; }
+  .age { font-size:11px; border-radius:8px; padding:0 6px; border:1px solid var(--line); }
+  .age.ok { color:var(--accent); border-color:#1e3a5f; } .age.old { color:#fbbf24; border-color:#78350f; background:#271a0b; }
+  #ui-ksig .hint:not(.open) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #ui-ksig .hint:not(.open)::before { content:'ⓘ '; }
 </style>
 </head>
 <body>
@@ -127,7 +156,7 @@
 </div>
 
 <div id="app" class="hidden">
-  <header><h1><button id="backBtn" class="back hidden">‹ 返回</button><span id="title">盤後籌碼</span><button id="refreshBtn" class="refresh">↻ 刷新</button></h1><div class="sub" id="sub"></div></header>
+  <header><h1><button id="backBtn" class="back hidden">‹ 返回</button><span id="title">盤後籌碼</span><button id="refreshBtn" class="refresh">↻ 刷新</button></h1><div class="sub"><span id="sub"></span><span id="dataAge"></span></div></header>
   <main>
     <div id="demoNote" class="card hidden" style="border-color:#6b4e12;color:#fcd34d;font-size:13px">示範頁面：數字都是隨機產生的，只用來看版面。</div>
     <section id="t-hold"></section>
@@ -538,7 +567,7 @@ function histChart(h, H = 70, ax = '') {
 // ---------- state ----------
 let D = null, PW = null;
 const LS = {get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => localStorage.setItem(k, JSON.stringify(v))};
-const watch = () => LS.get('watch', []);
+const watch = () => { const w = LS.get('watch', []); return Array.isArray(w) ? w.filter(x => typeof x === 'string') : []; };
 const BY = {};
 let curTab = 'hold', curStock = null, range = 120;
 
@@ -598,14 +627,18 @@ function kSignalCard() {
     <div class="hint" style="text-align:left">看最近兩個交易日：反轉型態（晨星、黃昏之星、吞噬、錘子、島狀反轉等）、接近或突破 60 日高點、均線排列、回測月線季線、KD 交叉、MACD 翻色。只是圖形訊號，不代表一定會漲跌。</div></div>`;
 }
 const tpeToday = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+// Trading day of the live quotes (MIS 'd'); older live.json files only have the run time.
+const liveDay = () => LIVE.date || LIVE.at.slice(0, 10);
+// Quote time for labels, with the date in front when it is not today, so an old file is not read as today's.
+const liveWhen = t => (liveDay() !== tpeToday() ? liveDay().slice(5).replace('-', '/') + ' ' : '') + (t || LIVE.time || LIVE.at.slice(11)).slice(0, 5);
 function liveFor(h) {
   const q = LIVE && LIVE.hold && LIVE.hold[h.code];
-  return q && LIVE.at.slice(0, 10) >= (h.price_date || '') ? q : null;
+  return q && liveDay() >= (h.price_date || '') ? q : null;
 }
 function pxBox(h) {
   const q = liveFor(h);
-  if (q && LIVE.at.slice(0, 10) > (h.price_date || '')) {
-    return `<div class="px"><b>${fmt(q.price)}</b> <span class="${cls(q.pct)}">${sgn(q.pct)}%</span><div class="live-px">即時 ${esc(q.time.slice(0, 5))}</div></div>`;
+  if (q && liveDay() > (h.price_date || '')) {
+    return `<div class="px"><b>${fmt(q.price)}</b> <span class="${cls(q.pct)}">${sgn(q.pct)}%</span><div class="live-px">即時 ${esc(liveWhen(q.time))}</div></div>`;
   }
   return `<div class="px"><b>${fmt(h.price)}</b> <span class="${cls(h.pct)}">${sgn(h.pct)}%</span></div>`;
 }
@@ -643,6 +676,18 @@ async function loadLive(quiet) {
   }
   LIVE_MSG = LIVE ? '這次沒讀到新的' : '還沒有即時資料（盤中才會有）'; render();
 }
+// 盤中（台北週一到週五 09:00–13:55）頁面開著時，每 5 分鐘自動讀一次即時報價；切回這個頁面時也會讀
+function inSession() {
+  const t = new Date(Date.now() + 8 * 3600e3), wd = t.getUTCDay(), m = t.getUTCHours() * 60 + t.getUTCMinutes();
+  return wd >= 1 && wd <= 5 && m >= 9 * 60 && m <= 13 * 60 + 55;
+}
+let lastLive = 0;
+function startLivePoll() {
+  const tick = () => { if (document.visibilityState !== 'hidden' && inSession() && Date.now() - lastLive > 4.5 * 60e3) { lastLive = Date.now(); loadLive(true); } };
+  setInterval(tick, 60e3);
+  document.addEventListener('visibilitychange', tick);
+  lastLive = Date.now();
+}
 async function checkNewBuild() {
   try {
     const t = await (await fetch(location.pathname + '?t=' + Date.now(), {cache: 'no-store'})).text();
@@ -672,7 +717,7 @@ function toggleFold(el) {
 const secH = (title, right = '') => `<div class="sec"><h2>${title}</h2>${right}</div>`;
 function digestCard() {
   const R = D.rotation; if (!R || !R.themes.length) return '';
-  const today = LIVE && LIVE.at.slice(0, 10) === tpeToday() && LIVE.at.slice(0, 10) > (R.date || '');
+  const today = LIVE && liveDay() === tpeToday() && liveDay() > (R.date || '');
   const gh = ghRepo(), run = gh ? `https://github.com/${gh[0]}/${gh[1]}/actions/workflows/live.yml` : '';
   const chip = (n, v) => `<span class="tag tap ${cls(v)}" onclick="openTheme('${esc(n)}')">${esc(n)} ${sgn(v, 1)}%</span>`;
   const line = (label, arr) => arr.length ? `<div class="mline"><span class="lbl">${label}</span>${arr.join('')}</div>` : '';
@@ -695,7 +740,7 @@ let posEdit = false;
 const wan = v => v == null || isNaN(v) ? '–' : fmt(v / 1e4, Math.abs(v) >= 1e6 ? 0 : 1) + ' 萬';
 const sgnW = v => v == null || isNaN(v) ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + wan(Math.abs(v));
 function nowOf(h) {
-  if (h.market !== 'US') { const q = liveFor(h); if (q && LIVE.at.slice(0, 10) > (h.price_date || '')) return {price: q.price, pct: q.pct}; }
+  if (h.market !== 'US') { const q = liveFor(h); if (q && liveDay() > (h.price_date || '')) return {price: q.price, pct: q.pct}; }
   return {price: h.price, pct: h.pct};
 }
 function posOf(h) {
@@ -739,7 +784,7 @@ function savePos() {
 let holdSort = null, allocBy = 'stock', perfRange = 60;
 const PAL = ['#ef4444', '#f59e0b', '#a78bfa', '#60a5fa', '#22c55e', '#ec4899', '#14b8a6', '#eab308', '#8b95a5'];
 const WD = '日一二三四五六';
-const mdW = d => `${d.slice(5).replace('-', '/')}（${WD[new Date(d + 'T00:00:00Z').getUTCDay()]}）`;
+const mdW = d => d ? `${d.slice(5).replace('-', '/')}（${WD[new Date(d + 'T00:00:00Z').getUTCDay()]}）` : '–';
 function exdivOf(code) { return (NW().exdiv || []).filter(e => e[1] === code); }
 function eventsCard() {
   const E = NW().exdiv; if (!E) return '';
@@ -843,19 +888,19 @@ function perfCard() {
 }
 function heroData() {
   const tw = D.holdings.filter(h => h.market !== 'US');
-  const live = LIVE && LIVE.hold && LIVE.at.slice(0, 10) > (D.quote_date || '');
+  const live = LIVE && LIVE.hold && liveDay() > (D.quote_date || '');
   const pick = h => { if (h.market === 'US') return h.pct; const q = live && LIVE.hold[h.code]; return q ? q.pct : h.pct; };
   const ps = tw.map(pick).filter(v => v != null);
   return {live, pick, avg: ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : null,
           up: ps.filter(v => v > 0).length, down: ps.filter(v => v < 0).length,
           alerts: tw.filter(h => watchOf(h.code).some(t => t[0] === 'down' || t[0] === 'warn')).length,
-          label: live ? '盤中 ' + (LIVE.time || LIVE.at.slice(11)).slice(0, 5) : (D.quote_date || '').slice(5).replace('-', '/') + ' 收盤'};
+          label: live ? '盤中 ' + liveWhen() : (D.quote_date || '').slice(5).replace('-', '/') + ' 收盤'};
 }
 function heroCard() {
   if (!D.holdings.length) return '<div class="card muted small">還沒有持股清單（GitHub 密鑰 TRACKER_HOLDINGS）。</div>';
   const H = heroData();
   const tiles = D.holdings.map(h => { const v = H.pick(h); return `<div class="tile ${h.market === 'US' ? '' : 'tap'}" style="background:${heatColor(v, 5)}" ${h.market === 'US' ? '' : `onclick="openStock('${h.code}')"`}>${esc(h.name)}<b>${v == null ? '–' : sgn(v, 1) + '%'}</b></div>`; }).join('');
-  const L = LIVE && LIVE.index && Object.keys(LIVE.index).length && LIVE.at.slice(0, 10) >= (D.quote_date || '') ? LIVE.index : null;
+  const L = LIVE && LIVE.index && Object.keys(LIVE.index).length && liveDay() >= (D.quote_date || '') ? LIVE.index : null;
   const ix = L ? Object.entries(L).map(([k, v]) => `<span class="lbl">${k.replace('指數', '')}</span><b>${fmt(v.price, 0)}</b><span class="${cls(v.pct)}">${sgn(v.pct)}%</span>`).join('<span class="lbl">・</span>')
     : D.breadth ? `<span class="lbl">上市櫃</span><span class="up">漲 ${D.breadth.up}</span><span class="down">跌 ${D.breadth.down}</span><span class="lbl">成交 ${fmt(D.breadth.value_e8, 0)} 億</span>` : '';
   const R = D.rotation, G = H.live && LIVE.groups && LIVE.groups.length ? LIVE.groups : null;
@@ -896,7 +941,7 @@ function holdView() {
   const held = new Set(D.holdings.map(h => h.code));
   const w = watch().filter(c => !held.has(c)), hs = sortedHoldings();
   const list = !D.holdings.length ? '' : holdDetail ? hs.map(holdCard).join('') : `<div class="card">${hs.map(holdRow).join('')}</div>`;
-  return heroCard() + kSignalCard() + (holdDetail ? watchCard() : '')
+  return todayStrip() + heroCard() + `<div id="ui-ksig">${kSignalCard()}</div>` + (holdDetail ? watchCard() : '') + '<div id="ui-list"></div>'
     + `<div class="sec"><h2>持股</h2><span><button class="ghost" onclick="posEdit=!posEdit;render()">成本</button> <button class="ghost" onclick="holdDetail=!holdDetail;LS.set('holdDetail',holdDetail);render()">${holdDetail ? '精簡' : '詳細'}</button></span></div>`
     + (D.holdings.length > 1 ? `<div style="margin:0 2px 8px">${sortSeg()}</div>` : '')
     + (posEdit ? posEditor() : '') + list
@@ -1187,7 +1232,9 @@ function onAx(e) {
   if (e.type === 'pointermove' && !e.buttons && e.pointerType !== 'mouse') return;
   const s = CACHE[curStock]; if (!s || s.error) return;
   const [kind, from, n, map] = el.dataset.ax.split(','), r = el.getBoundingClientRect();
-  const k = axK(map, (e.clientX - r.left) / r.width * W, +n), d = axDates(s, kind)[+from + k];
+  const k = axK(map, (e.clientX - r.left) / r.width * W, +n);
+  let d = axDates(s, kind)[+from + k];
+  if (kind === 'w' && d) d = s.dates.filter(x => x <= d).pop();   // 週資料日期對到當週最後一個交易日；早於日線的週就不選
   if (d && !(PICK && PICK.d === d && e.type !== 'pointerdown')) pickDate(d, true);
 }
 function pickDate(d, fromChart = false) { PICK = {code: curStock, d, float: fromChart}; applyPick(); }
@@ -1196,7 +1243,7 @@ function stepDay(delta) {
   const s = CACHE[curStock]; if (!s) return;
   const cur = PICK && PICK.code === curStock ? s.dates.indexOf(PICK.d) : s.dates.length - 1;
   const i = Math.max(0, Math.min(s.dates.length - 1, cur + delta));
-  PICK = {code: curStock, d: s.dates[i], float: false}; applyPick();
+  PICK = {code: curStock, d: s.dates[i], float: !!(PICK && PICK.code === curStock && PICK.float)}; applyPick();
 }
 function applyPick() {
   const s = CACHE[curStock], box = document.getElementById('kinfo');
@@ -1258,8 +1305,10 @@ function dailyCard(s) {
 function stockView(s) {
   const n = s.c.length, from = Math.max(0, n - range);
   const [cl, ci] = lastNum(s.c), prev = ci > 0 ? s.c[ci - 1] : null, pct = prev ? (cl - prev) / prev * 100 : null;
+  if (showPat === null) showPat = LS.get('showPat', true);
+  if (showLv === null) showLv = LS.get('showLv', true);
   const starred = watch().includes(s.code), hold = D.holdings.find(h => h.code === s.code);
-  const q = hold ? liveFor(hold) : null, live = q && LIVE.at.slice(0, 10) > (s.dates[ci] || '');
+  const q = hold ? liveFor(hold) : null, live = q && liveDay() > (s.dates[ci] || '');
   const fd = s.fdates || [], fn = (s.f || []).length;
   const flows = [['外資', s.f || []], ['投信', s.t || []], ['自營商', s.d || []]];
   const flowRows = flows.map(([nm, a]) => { const st = streakOf(a); return `<tr><td>${nm}</td><td>${lots(lastNum(a)[0])}</td><td>${lots(sum(a.slice(-5)))}</td><td>${lots(sum(a.slice(-20)))}</td><td class="${cls(st)}">${st ? (st > 0 ? '買' : '賣') + Math.abs(st) : '–'}</td></tr>`; }).join('');
@@ -1282,9 +1331,9 @@ function stockView(s) {
   return `<div class="card${hold ? ' held' : ''}">
     <div class="row"><div><span class="name" style="font-size:19px">${esc(s.name)}</span><span class="code">${s.code}・${s.market === 'otc' ? '上櫃' : '上市'}・${esc(s.industry || '')}</span></div>
       <button class="star ${starred ? 'on' : ''}" onclick="toggleWatch('${s.code}')">${starred ? '★ 自選' : '☆ 自選'}</button></div>
-    <div class="hero-top" style="margin-top:8px"><div><div class="hero-big">${fmt(live ? q.price : cl)}</div><div class="muted small">${live ? '盤中即時 ' + esc(q.time.slice(0, 5)) : esc(s.dates[ci] || '') + ' 收盤'}</div></div>
+    <div class="hero-top" style="margin-top:8px"><div><div class="hero-big">${fmt(live ? q.price : cl)}</div><div class="muted small">${live ? '盤中即時 ' + esc(liveWhen(q.time)) : esc(s.dates[ci] || '') + ' 收盤'}</div></div>
       <span class="pill ${cls(live ? q.pct : pct)}" style="font-size:16px;padding:3px 10px">${sgn(live ? q.pct : pct)}%</span></div>
-    <div class="kv" style="margin-top:8px"><div><small>開</small>${fmt(s.o[ci])}</div><div><small>高</small>${fmt(live ? q.high : s.h[ci])}</div><div><small>低</small>${fmt(live ? q.low : s.l[ci])}</div><div><small>量（張）</small>${fmt(live ? q.volume : s.v[ci], 0)}</div></div>
+    <div class="kv" style="margin-top:8px"><div><small>開</small>${fmt(live ? q.open : s.o[ci])}</div><div><small>高</small>${fmt(live ? q.high : s.h[ci])}</div><div><small>低</small>${fmt(live ? q.low : s.l[ci])}</div><div><small>量（張）</small>${fmt(live ? q.volume : s.v[ci], 0)}</div></div>
     ${P ? `<div class="kv" style="margin-top:6px"><div><small>股數</small>${fmt(P.shares, 0)}</div><div><small>均價${P.us ? '（美元）' : ''}</small>${P.cost ? fmt(P.cost) : '–'}</div><div><small>市值</small>${wan(P.value)}</div><div><small>損益</small><span class="${cls(P.pl)}">${P.pl == null ? '–' : sgnW(P.pl)}</span> <span class="${cls(P.plPct)}" style="font-size:11px">${P.plPct == null ? '' : sgn(P.plPct, 1) + '%'}</span></div></div>` : hold ? `<div class="muted small" style="margin-top:6px">還沒填成本：在持股頁按「成本」就能填。</div>` : ''}
     ${rangeBar(s, live ? q.price : cl)}
     ${exTag}${tags ? `<div class="tags">${tags}</div>` : ''}
@@ -1384,7 +1433,8 @@ function show(data) {
   $('#refreshBtn').onclick = refreshAll;
   render();
   loadLive(true);
-  const h = location.hash.slice(1); if (/^\d{4}$/.test(h)) openStock(h, false); else if (h.startsWith('t:')) openTheme(decodeURIComponent(h.slice(2)), false);
+  startLivePoll();
+  const h = location.hash.slice(1); if (/^\d{4}[0-9A-Z]{0,2}$/.test(h)) openStock(h, false); else if (h.startsWith('t:')) openTheme(decodeURIComponent(h.slice(2)), false);
 }
 
 async function tryUnlock(pw, remember) {
@@ -1400,6 +1450,71 @@ async function tryUnlock(pw, remember) {
       : typeof DecompressionStream === 'undefined' ? '這個瀏覽器太舊，請更新（iOS 16.4 以上）' : '密碼不對';
   }
 }
+
+// ---- 手機介面補強：持股頁「今天重點」、個股／族群頁標題列價格、資料新舊提示 ----
+function todayStrip() {
+  const tw = D.holdings.filter(h => h.market !== 'US'); if (!tw.length) return '';
+  const H = heroData(), cells = [];
+  const mv = tw.map(h => [h, H.pick(h)]).filter(x => x[1] != null).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))[0];
+  if (mv) cells.push(['漲跌最大', esc(mv[0].name), `<span class="${cls(mv[1])}">${sgn(mv[1])}%</span>`, `openStock('${mv[0].code}')`]);
+  if (D.watch && D.watch.ksig) {
+    const u = tw.filter(h => ksigOf(h.code).some(x => x[0] === 'up')).length, d = tw.filter(h => ksigOf(h.code).some(x => x[0] === 'down')).length;
+    const n = tw.filter(h => ksigOf(h.code).length).length;
+    if (n) cells.push(['K 線提醒', `${n} 檔`, [u ? `<span class="up">偏多 ${u}</span>` : '', d ? `<span class="down">注意 ${d}</span>` : ''].filter(Boolean).join('<span class="muted">・</span>'), "uiJump('ui-ksig')"]);
+  }
+  const today = NW().today || tpeToday(), held = new Set(tw.map(h => h.code));
+  const ex = (NW().exdiv || []).filter(e => held.has(e[1]) && e[0] >= today).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)[0];
+  const days = ex ? Math.round((Date.parse(ex[0]) - Date.parse(today)) / 864e5) : null;
+  if (ex && days <= 14) cells.push(['快除權息了', esc(ex[2] || ex[1]), `<span class="muted">${days === 0 ? '今天' : days + ' 天後'}・${mdW(ex[0]).slice(0, 5)}</span>`, "uiOpenFold('events')"]);
+  if (cells.length < 3 && H.alerts) cells.push(['要留意', `${H.alerts} 檔`, '<span class="muted">看持股清單</span>', "uiJump('ui-list')"]);
+  if (!cells.length) return '';
+  return `<div class="today" aria-label="今天重點">${cells.slice(0, 3).map(([l, v, sub, go]) => `<div class="today-c tap" onclick="${go}"><small>${l}</small><b>${v}</b><span class="s">${sub}</span></div>`).join('')}</div>`;
+}
+function uiJump(id) { const el = document.getElementById(id); if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'}); }
+function uiOpenFold(k) {
+  const r = document.querySelector(`[data-k="${k}"]`); if (!r) return;
+  if (!r.parentNode.classList.contains('open')) toggleFold(r);
+  r.parentNode.scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+function uiPx(code) {   // 標題列用的最新價：個股資料讀到了就跟個股頁一樣（含盤中即時），還沒讀到先用盤後清單
+  const s = CACHE[code], hold = D.holdings.find(h => h.code === code), r = BY[code];
+  if (s && !s.error && s.c && s.c.length) {
+    const [cl, ci] = lastNum(s.c), prev = ci > 0 ? s.c[ci - 1] : null;
+    const q = hold ? liveFor(hold) : null, live = q && LIVE.at.slice(0, 10) > (s.dates[ci] || '');
+    return live ? {price: q.price, pct: q.pct} : {price: cl, pct: prev ? (cl - prev) / prev * 100 : null};
+  }
+  return r ? {price: r[3], pct: r[4]} : null;
+}
+function uiTitle() {
+  const t = $('#title');
+  const px = (p, v) => `<span class="ttl-px">${p == null ? '' : fmt(p)}${v == null ? '' : `<span class="${cls(v)}">${sgn(v)}%</span>`}</span>`;
+  if (curStock != null) {
+    const s = CACHE[curStock], r = BY[curStock], nm = (s && s.name) || (r && r[1]) || curStock, p = uiPx(curStock);
+    t.innerHTML = `<span class="ttl-nm">${esc(nm)}</span><span class="code">${esc(curStock)}</span>${p && p.price != null ? px(p.price, p.pct) : ''}`;
+  } else if (curTheme != null) {
+    const th = findTheme(curTheme);
+    t.innerHTML = `<span class="ttl-nm">${esc(curTheme)}</span>${th && th.r1 != null ? px(null, th.r1) : ''}`;
+  }
+}
+function uiAge() {   // 標題列下方：盤後資料是不是最新的
+  const el = $('#dataAge'), q = D.quote_date; if (!el) return;
+  if (!q) { el.innerHTML = ''; return; }
+  const now = new Date(Date.now() + 8 * 3600e3), today = now.toISOString().slice(0, 10);
+  const wd = d => new Date(d + 'T00:00:00Z').getUTCDay() % 6 !== 0;
+  const back = d => new Date(Date.parse(d + 'T00:00:00Z') - 864e5).toISOString().slice(0, 10);
+  let exp = today; if (!wd(exp) || now.getUTCHours() < 18) { exp = back(exp); while (!wd(exp)) exp = back(exp); }
+  let lag = 0; for (let d = exp, i = 0; d > q && i < 60; d = back(d), i++) if (wd(d)) lag++;
+  const live = LIVE && LIVE.at && LIVE.at.slice(0, 10) === today ? `<span class="age ok">即時 ${esc((LIVE.time || LIVE.at.slice(11)).slice(0, 5))}</span>` : '';
+  el.innerHTML = live || (lag === 0 ? '<span class="age ok">已是最新</span>'
+    : lag === 1 && exp === today ? '<span class="age">今天收盤還沒更新</span>'
+    : `<span class="age old">收盤資料是 ${lag} 個平日前</span>`);
+}
+function uiAfterRender() {
+  uiTitle(); uiAge();
+  const h = document.querySelector('#ui-ksig .hint'); if (h) h.onclick = () => h.classList.toggle('open');
+}
+const renderCore = render;
+render = function () { renderCore(); if (D) uiAfterRender(); };
 
 if (!PAYLOAD) {
   document.body.innerHTML = '<p style="padding:20px">這是範本檔，請用 <code>python tracker.py snapshot</code> 產生。</p>';

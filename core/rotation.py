@@ -214,7 +214,7 @@ def _rank_block(M, groups, holdings, bench_daily, kind):
     for i, r in enumerate(rows):
         r["rank"] = i + 1
     # daily ranks over the grid window, and how often each theme was on top
-    for d in range(LOOKBACK):
+    for d in range(len(rows[0]["daily"])):  # fewer than LOOKBACK days early on
         order = sorted(rows, key=lambda r: -r["daily"][d])
         for i, r in enumerate(order):
             r.setdefault("dranks", []).append(i + 1)

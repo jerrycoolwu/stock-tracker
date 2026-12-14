@@ -301,7 +301,7 @@ def screens(M):
     for c in codes:
         s = S[c]
         cl = s["c"]
-        if cl[-1] is None or (s["val"][-1] or 0) < MIN_VALUE:
+        if len(cl) < 2 or cl[-1] is None or (s["val"][-1] or 0) < MIN_VALUE:
             continue
         v = [x or 0 for x in s["v"]]
         ma5, ma10, ma20, ma60 = sma(cl, 5), sma(cl, 10), sma(cl, 20), sma(cl, 60)

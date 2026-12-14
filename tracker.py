@@ -53,6 +53,8 @@ def parse_holdings(text):
         if rest and rest[0].upper() == "US":
             h["market"] = "US"
             rest = rest[1:]
+        elif not any(ch.isdigit() for ch in bits[0]):
+            h["market"] = "US"  # bare US ticker such as AAPL; Taiwan codes always have digits
         if len(rest) > 0 and _num(rest[0]):
             h["shares"] = _num(rest[0])
         if len(rest) > 1 and _num(rest[1]):
