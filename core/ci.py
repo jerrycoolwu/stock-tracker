@@ -27,6 +27,11 @@ def price_check(con, cfg):
         note = "沒有價格" if not d else ("" if kind == "美股" or d == tw_last else "（不是最新交易日）")
         extra = f"，{r[1]} 天" if kind == "台股" and d else ""
         print(f"持股第 {i} 檔（{kind}）：{d or '-'}{extra}{note}")
+    if any(h.get("market") == "US" for h in cfg.get("holdings", [])):
+        r = con.execute("SELECT max(date) FROM us_daily WHERE symbol='TWD=X'").fetchone()
+        print(f"美元匯率：{r[0] or '沒有'}")
+    n = sum(1 for h in cfg.get("holdings", []) if h.get("shares"))
+    print(f"有填股數的持股：{n} 檔")
 
 
 def run(cfg, base):
