@@ -69,5 +69,36 @@ def show(name, url):
             print("   groups", short(t.get("groups"), 400))
 
 
+NEWS_URLS = [
+    ("gnews_cowos", "https://news.google.com/rss/search?q=CoWoS%20when:3d&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"),
+    ("gnews_ai_server", "https://news.google.com/rss/search?q=AI%E4%BC%BA%E6%9C%8D%E5%99%A8%20%E5%8F%B0%E8%82%A1%20when:2d&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"),
+    ("twse_material_info", "https://openapi.twse.com.tw/v1/opendata/t187ap04_L"),
+    ("tpex_material_info", "https://www.tpex.org.tw/openapi/v1/mopsfe_t187ap04_O"),
+    ("yahoo_tw_market", "https://tw.stock.yahoo.com/rss?category=tw-market"),
+    ("yahoo_tw_tech", "https://tw.stock.yahoo.com/rss?category=tech"),
+]
+
+
+def show_rss(name, url):
+    import re
+    print(f"\n===== {name}")
+    try:
+        raw = net.get(url, timeout=40, retries=1)
+    except net.FetchError as e:
+        print("FETCH ERROR", str(e)[:300])
+        return
+    txt = raw.decode("utf-8", "replace")
+    print("bytes", len(raw), "head", txt[:300].replace("\n", " "))
+    items = re.findall(r"<item>(.*?)</item>", txt, re.S)
+    print("items", len(items))
+    for it in items[:4]:
+        print("   ITEM", it[:500].replace("\n", " "))
+
+
+if os.environ.get("PROBE_SET") == "news":
+    for n, u in NEWS_URLS:
+        (show if "openapi" in u else show_rss)(n, u)
+    sys.exit(0)
+
 for n, u in URLS:
     show(n, u)

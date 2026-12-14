@@ -6,6 +6,10 @@ on:
         description: "YYYYMMDD"
         required: false
         default: "20261210"
+      set:
+        description: "market or news"
+        required: false
+        default: "market"
 permissions:
   contents: read
 jobs:
@@ -20,3 +24,4 @@ jobs:
       - run: python tools/probe.py
         env:
           PROBE_DATE: ${{ inputs.date }}
+          PROBE_SET: ${{ inputs.set }}
