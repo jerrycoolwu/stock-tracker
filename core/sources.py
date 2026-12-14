@@ -232,8 +232,8 @@ def _quote_rows(js, market):
     out = []
     for d in js or []:
         code = str(d.get(pick_key(d, "Code", "SecuritiesCompanyCode", "代號"), "")).strip()
-        if len(code) != 4 or not code.isdigit() or code.startswith("00"):
-            continue  # common stocks only (skip ETFs/warrants)
+        if not is_stock(code):
+            continue  # common stocks and ETFs only (skip warrants etc.)
         close = num(d.get(pick_key(d, "ClosingPrice", "Close", "收盤")))
         chg = num(d.get(pick_key(d, "Change", "漲跌")))
         value = num(d.get(pick_key(d, "TradeValue", "TransactionAmount", "成交金額")))
@@ -393,9 +393,15 @@ TWSE_SBL = "https://www.twse.com.tw/rwd/zh/marginTrading/TWT93U"
 TWSE_QFII = "https://www.twse.com.tw/rwd/zh/fund/MI_QFIIS"
 
 
+def is_etf(code):
+    """Listed ETFs: 00 followed by 2-4 more characters, e.g. 0056 or 00878 (some end in a letter)."""
+    return code.startswith("00") and 4 <= len(code) <= 6 and code[:4].isdigit()
+
+
 def is_stock(code):
-    """Common shares: 4 digits, not an ETF (00xx)."""
-    return len(code) == 4 and code.isdigit() and not code.startswith("00")
+    """Common shares (4 digits, not 00xx) and every ETF. All ETFs are kept, not only
+    the ones held, so the public site's file list does not hint at the holdings."""
+    return (len(code) == 4 and code.isdigit() and not code.startswith("00")) or is_etf(code)
 
 
 def _sign(x):

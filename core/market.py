@@ -158,7 +158,9 @@ def load(con):
         for r in con.execute("SELECT date, code, big, whale, retail, holders FROM tdcc_sum WHERE date >= ? "
                              "ORDER BY date", (weeks[0],)):
             wk[r[1]].append([r[0], round(r[2], 2), round(r[3], 2), round(r[4], 2), int(r[5])])
-    return {"dates": dates, "fdates": fdates, "S": S, "names": names, "mkt": mkt, "ind": ind,
+    # ETFs get their own page but stay out of rankings, 族群 and market breadth
+    E = {c: S.pop(c) for c in list(S) if c.startswith("00")}
+    return {"dates": dates, "fdates": fdates, "S": S, "E": E, "names": names, "mkt": mkt, "ind": ind,
             "qfii": qf, "qfii_date": qd, "weeks": wk, "week_dates": weeks}
 
 
@@ -168,7 +170,7 @@ def _r2(xs):
 
 
 def stock_pack(M, code):
-    s = M["S"][code]
+    s = M["S"].get(code) or M["E"][code]
     return {"code": code, "name": M["names"].get(code, code), "market": M["mkt"].get(code),
             "industry": M["ind"].get(code, ""), "dates": M["dates"], "fdates": M["fdates"],
             "o": _r2(s["o"]), "h": _r2(s["h"]), "l": _r2(s["l"]), "c": _r2(s["c"]), "v": s["v"],
@@ -179,9 +181,10 @@ def stock_pack(M, code):
 def index_list(M):
     """Search list for every stock: code, name, industry, close, pct, 成交值(億)."""
     out = []
-    for c in sorted(M["S"]):
-        s = M["S"][c]
-        out.append([c, M["names"].get(c, c), M["ind"].get(c, ""), s["c"][-1],
+    E = M.get("E", {})
+    for c in sorted(list(M["S"]) + list(E)):
+        s = M["S"].get(c) or E[c]
+        out.append([c, M["names"].get(c, c), "ETF" if c in E else M["ind"].get(c, ""), s["c"][-1],
                     round(s["pct"][-1], 2) if s["pct"][-1] is not None else None,
                     round((s["val"][-1] or 0) / 1e8, 2)])
     return out

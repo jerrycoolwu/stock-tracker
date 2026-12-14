@@ -66,7 +66,7 @@ class T(unittest.TestCase):
                 {"Date": "1151210", "Code": "0050", "Name": "元大台灣50", "ClosingPrice": "1", "Change": "0"}]
         q = sources._quote_rows(twse, "tse")
         codes = [x["code"] for x in q]
-        self.assertEqual(codes, ["8081"])  # ETF 0050 skipped
+        self.assertEqual(codes, ["8081", "0050"])  # ETFs are kept (no ranking, own page)
         r = [x for x in q if x["code"] == "8081"][0]
         self.assertAlmostEqual(r["pct"], 10 / 190 * 100)
         ind = sources.parse_industry([{"公司代號": "8081", "產業別": "24"}], "tse")
@@ -137,7 +137,7 @@ class Full(unittest.TestCase):
                         ["0050", "元大台灣50", "1", "1", "1", "1", "1", "1", "1", "+", "0"],
                         ["1101", "台泥", "0", "0", "0", "--", "--", "--", "--", " ", "0.00"]]}]}
         rows = sources.finish_quotes(sources.parse_twse_day(js))
-        self.assertEqual([r["code"] for r in rows], ["2330"])
+        self.assertEqual([r["code"] for r in rows], ["2330", "0050"])
         r = rows[0]
         self.assertEqual((r["open"], r["high"], r["close"], r["change"]), (990, 1010, 1000, -10))
         self.assertAlmostEqual(r["pct"], -10 / 1010 * 100)
@@ -176,7 +176,7 @@ class Full(unittest.TestCase):
         js = {"stat": "OK", "fields": ["證券代號", "證券名稱", "發行股數", "外資及陸資尚可投資股數",
               "全體外資及陸資持有股數", "外資及陸資尚可投資比率", "全體外資及陸資持股比率"],
               "data": [["2330", "台積電", "1", "1", "1", "26.00", "73.50"], ["0050", "x", "1", "1", "1", "1", "50"]]}
-        self.assertEqual(sources.parse_qfii(js), {"2330": 73.5})
+        self.assertEqual(sources.parse_qfii(js), {"2330": 73.5, "0050": 50.0})
 
     def test_summarize_tdcc(self):
         rows = [{"date": "2026-12-04", "code": "8299", "tier": 1, "holders": 30000, "pct": 2.5},
@@ -256,6 +256,14 @@ class Rotation(unittest.TestCase):
         self.assertEqual([x[0] for x in t["suggest"]], ["1104"])
         self.assertTrue(all(1 <= v <= 99 for v in R["rs"].values()))
         self.assertIn("1104", R["rs"])
+
+
+class Etf(unittest.TestCase):
+    def test_extra(self):
+        for c in ("1234", "0099", "00999", "00999X"):
+            self.assertTrue(sources.is_stock(c), c)
+        for c in ("030001", "12345", "0012345", "00AB"):
+            self.assertFalse(sources.is_stock(c), c)
 
 
 class News(unittest.TestCase):

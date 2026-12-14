@@ -274,7 +274,7 @@ def _matcher(M, rot, cfg):
         keep.update(codes)
     keep.update(h["code"] for h in cfg.get("holdings", []))
     if M:
-        val = sorted(names, key=lambda c: -(M["S"][c]["val"][-1] or 0))
+        val = sorted(M["S"], key=lambda c: -(M["S"][c]["val"][-1] or 0))
         keep.update(val[:300])
     pairs = sorted(((nm, c) for c, nm in names.items()
                     if nm and (len(nm) >= 3 or (len(nm) == 2 and c in keep))), key=lambda x: -len(x[0]))
