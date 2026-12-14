@@ -9,7 +9,7 @@ import json
 import os
 import sys
 
-from . import db, snapshot, update
+from . import db, news, snapshot, update
 
 
 def run(cfg, base):
@@ -29,11 +29,13 @@ def run(cfg, base):
         except Exception:  # noqa: BLE001 - wrong password after a change, or a damaged file
             print("::warning::無法解開舊的歷史資料（可能換過密碼），從頭開始累積")
     con = db.connect(dbp)
+    news.ensure(con)
     result = update.run(con, cfg, log=lambda m: None)  # silent: details may name holdings
     for step, r in result.items():
         print(f"{step}: {'成功' if r == 'ok' else '略過' if r == 'skip' else '失敗'}")
     counts = {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
-              for t in ("quotes", "inst", "margin", "sbl", "qfii", "tdcc_sum", "industry", "us_daily")}
+              for t in ("quotes", "inst", "margin", "sbl", "qfii", "tdcc_sum", "industry", "us_daily",
+                        "news", "mops", "revenue")}
     counts["days"] = con.execute("SELECT count(DISTINCT date) FROM quotes").fetchone()[0]
     print("資料筆數：", ", ".join(f"{k}={v}" for k, v in counts.items()))
     if not pw:
@@ -42,7 +44,8 @@ def run(cfg, base):
     site = os.path.join(base, "site")
     os.makedirs(site, exist_ok=True)
     info = snapshot.write_site(con, cfg, site, pw, log=lambda m: None)
-    print(f"個股檔：{len(os.listdir(os.path.join(site, 's')))} 個，族群 {info['themes']} 個，產業 {info['industries']} 個")
+    print(f"個股檔：{len(os.listdir(os.path.join(site, 's')))} 個，族群 {info['themes']} 個，產業 {info['industries']} 個，"
+          f"族群新聞 {info['news']} 則，近期重大訊息 {info['mops']} 則，月營收 {info['revenue']} 家")
     con.execute("VACUUM")
     con.close()
     with open(dbp, "rb") as f:

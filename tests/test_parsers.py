@@ -258,5 +258,72 @@ class Rotation(unittest.TestCase):
         self.assertIn("1104", R["rs"])
 
 
+class News(unittest.TestCase):
+    GN = ("<?xml version=\"1.0\"?><rss><channel><title>x</title>"
+          "<item><title>連接器族群大漲：健策（3653）鎖漲停 - CMoney投資網誌</title>"
+          "<link>https://news.google.com/rss/articles/ABC?oc=5</link>"
+          "<pubDate>Mon, 14 Dec 2026 02:02:52 GMT</pubDate>"
+          "<source url=\"https://www.cmoney.tw\">CMoney投資網誌</source></item>"
+          "<item><title>壞連結</title><link>javascript:alert(1)</link></item></channel></rss>")
+    YH = ("<rss><channel><item><title><![CDATA[【收盤】台股漲213點&amp;站回37K]]></title>"
+          "<link>https://tw.news.yahoo.com/a-055500084.html</link>"
+          "<pubDate>Mon, 14 Dec 2026 05:55:00 GMT</pubDate></item></channel></rss>")
+
+    def test_rss(self):
+        from core import news
+        a = news.parse_rss(self.GN)
+        self.assertEqual(len(a), 1)
+        self.assertEqual(a[0]["title"], "連接器族群大漲：健策（3653）鎖漲停")
+        self.assertEqual(a[0]["src"], "CMoney投資網誌")
+        self.assertEqual(a[0]["ts"], 1797213772)
+        b = news.parse_rss(self.YH)
+        self.assertEqual(b[0]["title"], "【收盤】台股漲213點&站回37K")
+        self.assertEqual(news.nid("台股 漲!"), news.nid("台股漲"))
+
+    def test_mops_revenue(self):
+        from core import news
+        m = news.parse_material([{"發言日期": "1151213", "發言時間": "70003", "SecuritiesCompanyCode": "3489",
+                                  "CompanyName": "長耀地產", "主旨": "公告更名\r\n說明"},
+                                 {"發言日期": "1151213", "發言時間": "214018", "公司代號": "6598",
+                                  "公司名稱": "ABC-KY", "主旨 ": "簽訂供貨合約"}])
+        self.assertEqual(m[0], {"date": "2026-12-13", "time": "07:00", "code": "3489", "name": "長耀地產",
+                                "subj": "公告更名 說明"})
+        self.assertEqual(m[1]["subj"], "簽訂供貨合約")
+        r = news.parse_revenue([{"資料年月": "11511", "公司代號": "1101", "公司名稱": "台泥",
+                                 "營業收入-當月營收": "13955298", "營業收入-上月比較增減(%)": "-14.68",
+                                 "營業收入-去年同月增減(%)": "6.35", "累計營業收入-前期比較增減(%)": "5.07"}])
+        self.assertEqual(r[0]["ym"], "2026-11")
+        self.assertAlmostEqual(r[0]["rev"], 139.55298)
+        self.assertEqual(r[0]["yoy"], 6.35)
+
+    def test_build(self):
+        import time
+        from core import news
+        con = db.connect(":memory:")
+        news.ensure(con)
+        now = int(time.time())
+        news.save_items(con, [{"title": "健策（3653）接單滿載，嘉澤也受惠", "src": "s", "url": "https://x/1", "ts": now - 60}],
+                        "t:連接器")
+        for d, n in (("2026-12-10", 2), ("2026-12-11", 3), ("2026-12-14", 12)):
+            con.execute("INSERT INTO news_count VALUES (?,?,?)", (d, "t:連接器", n))
+        con.execute("INSERT INTO mops VALUES ('2099-01-01','17:00','3653','健策','董事會決議')")
+        con.execute("INSERT INTO revenue VALUES ('2026-11','3653','健策',30,5,40,35)")
+        M = {"names": {"3653": "健策", "3533": "嘉澤", "1101": "台泥"},
+             "S": {c: {"val": [2e8]} for c in ("3653", "3533", "1101")}}
+        cfg = {"themes": {"連接器": ["3653", "3533", "1101"]}, "holdings": []}
+        rot = {"themes": [{"name": "連接器", "rank": 14, "r1": -0.5}], "rs": {"3653": 90}}
+        out = news.build(con, cfg, M, rot)
+        t = out["themes"]["連接器"]
+        self.assertEqual(t["n"], 12)
+        self.assertEqual(t["ratio"], 4.8)
+        self.assertEqual(t["items"][0][4], ["3653", "3533"])
+        self.assertEqual(out["rising"][0][:4], ["連接器", 12, 4.8, 14])
+        self.assertIn("3533", out["stocks"])
+        self.assertEqual(out["mops"]["3653"][0][2], "董事會決議")
+        self.assertEqual(out["revenue"]["3653"][3], 40)
+        scr = news.revenue_screen(M, out["revenue"], rot["rs"])
+        self.assertEqual(scr["lists"][2]["rows"][0]["code"], "3653")
+
+
 if __name__ == "__main__":
     unittest.main()

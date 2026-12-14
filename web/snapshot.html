@@ -77,6 +77,10 @@
   .lock label { display:block; margin-top:12px; color:var(--muted); font-size:13px; }
   .err { color:var(--up); min-height:20px; margin-top:8px; font-size:13px; }
   .hidden { display:none !important; }
+  .nl { color:var(--text); text-decoration:none; display:block; font-size:14px; line-height:1.4; }
+  .nl:visited { color:#b7bfcc; }
+  .news-it { padding:8px 0; border-bottom:1px solid var(--line); } .news-it:last-child { border-bottom:0; }
+  .news-it .m { color:var(--muted); font-size:12px; margin-top:2px; }
   .foot { color:var(--muted); font-size:11px; text-align:center; margin:16px 0 4px; }
 </style>
 </head>
@@ -98,13 +102,15 @@
     <section id="t-find" class="hidden"></section>
     <section id="t-rank" class="hidden"></section>
     <section id="t-group" class="hidden"></section>
+    <section id="t-news" class="hidden"></section>
     <section id="t-theme" class="hidden"></section>
     <section id="t-stock" class="hidden"></section>
-    <div class="foot">資料來自證交所、櫃買中心、集保結算所公開資料，盤後整理，僅供參考，不是投資建議。</div>
+    <div class="foot">資料來自證交所、櫃買中心、集保結算所公開資料，新聞標題來自 Google 新聞與 Yahoo 股市，盤後整理，僅供參考，不是投資建議。</div>
   </main>
   <nav class="tabs">
     <button data-t="hold" class="on">持股</button>
     <button data-t="group">主流族群</button>
+    <button data-t="news">新聞</button>
     <button data-t="find">查股票</button>
     <button data-t="rank">盤後排行</button>
   </nav>
@@ -363,8 +369,11 @@ function digestCard() {
     const ts = ((R.code_themes || {})[h.code] || []).map(findTheme).filter(Boolean).sort((a, b) => a.rank - b.rank);
     return ts.length || rsOf(h.code) != null ? `<span class="tag tap" onclick="openStock('${h.code}')">${esc(h.name)} RS ${rsOf(h.code) ?? '–'}${ts[0] ? '・' + esc(ts[0].name) + ' #' + ts[0].rank : ''}</span>` : '';
   }).join('');
-  const body = line('主流', main) + line('新面孔', fresh) + line('法人買融資減', inflow) + line('大戶加碼', bigup);
-  return body || mine ? `<div class="card"><b>今日重點</b>${body}${mine ? `<div style="margin-top:8px"><span class="muted small">你的持股 </span>${mine}</div>` : ''}</div>` : '';
+  const rise = (NW().rising || []).map(r => findTheme(r[0]) || {name: r[0], r1: r[4]}).slice(0, 3);
+  const body = line('主流', main) + line('新面孔', fresh) + line('法人買融資減', inflow) + line('大戶加碼', bigup) + line('新聞升溫', rise);
+  const mo = NW().mops || {}, d0 = ((NW().mops_recent || [])[0] || [])[0];
+  const alerts = D.holdings.filter(h => (mo[h.code] || []).some(m => m[0] === d0)).map(h => `<span class="tag tap" onclick="openStock('${h.code}')">${esc(h.name)}</span>`).join('');
+  return body || mine ? `<div class="card"><b>今日重點</b>${body}${mine ? `<div style="margin-top:8px"><span class="muted small">你的持股 </span>${mine}</div>` : ''}${alerts ? `<div style="margin-top:6px"><span class="muted small">持股有新的重大訊息 </span>${alerts}</div>` : ''}</div>` : '';
 }
 function holdView() {
   const held = new Set(D.holdings.map(h => h.code));
@@ -524,7 +533,7 @@ function themeView(t) {
       <td class="${cls(m[2])}">${sgn(m[2])}</td><td class="${cls(m[4])}">${sgn(m[4], 1)}</td><td>${fmt(m[3], 1)}億</td><td>${lots(m[5])}</td><td>${m[6] ?? '–'}</td></tr>`).join('')}</table>
     <div class="hint">法人＝外資＋投信今日買賣超（張）。龍頭＝今天上漲股裡成交值最大的一檔。RS＝相對強度 1～99。</div></div>
   ${(t.suggest || []).length ? `<div class="card"><b>走勢很同步、但不在清單裡</b><div class="list">${t.suggest.map(x => `<div class="it" onclick="openStock('${x[0]}')"><div><span class="name" style="font-size:15px">${esc(x[1])}</span><span class="code">${x[0]}</span><div class="m">近 60 日同步度 ${fmt(x[2])}</div></div><div class="px ${cls(x[3])}">${sgn(x[3])}%</div></div>`).join('')}</div>
-    <div class="hint">可能也屬於這個族群，或是市場把它當同一題材在炒。要加進清單可以改 config.json 的 themes。</div></div>` : ''}`;
+    <div class="hint">可能也屬於這個族群，或是市場把它當同一題材在炒。要加進清單可以改 config.json 的 themes。</div></div>` : ''}` + themeNewsCard(t);
 }
 function openTheme(name, push = true) {
   curTheme = name; curStock = null;
@@ -535,6 +544,68 @@ function themeChips(code) {
   const R = D.rotation; if (!R) return '';
   const ts = (R.code_themes || {})[code] || [];
   return ts.map(n => { const t = findTheme(n); return t ? `<span class="tag tap ${cls(t.r1)}" onclick="event.stopPropagation();openTheme('${esc(n)}')">${esc(n)} #${t.rank} ${sgn(t.r1, 1)}%</span>` : ''; }).join('');
+}
+
+// ---------- 新聞、重大訊息、月營收 ----------
+const NW = () => D.news || {};
+function ago(ts) {
+  if (!ts) return '';
+  const m = Math.max(0, (Date.now() / 1000 - ts) / 60);
+  return m < 60 ? Math.round(m) + ' 分鐘前' : m < 1440 ? Math.round(m / 60) + ' 小時前' : Math.round(m / 1440) + ' 天前';
+}
+const safeUrl = u => /^https:\/\//.test(u || '') ? u : '';
+function newsItem(it, showCodes = true) {
+  const [title, src, url, ts, codes] = it, u = safeUrl(url);
+  const chips = showCodes ? (codes || []).map(c => `<span class="tag tap" style="font-size:11px" onclick="openStock('${c}')">${esc((BY[c] || [c, c])[1])}</span>`).join('') : '';
+  return `<div class="news-it">${u ? `<a class="nl" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(title)}</a>` : `<div class="nl">${esc(title)}</div>`}
+    <div class="m">${esc(src || '')}${src ? '・' : ''}${ago(ts)}${chips ? ' ' + chips : ''}</div></div>`;
+}
+function revMedian(codes) {
+  const r = NW().revenue || {}, v = codes.map(c => (r[c] || [])[3]).filter(x => x != null).sort((a, b) => a - b);
+  return v.length >= 3 ? (v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : null;
+}
+function mopsRows(rows) {
+  return rows.map(r => `<div class="it" onclick="openStock('${r[2]}')"><div><span class="name" style="font-size:14px">${esc(r[3] || (BY[r[2]] || [])[1] || r[2])}</span><span class="code">${r[2]}</span>
+    <div class="m">${esc(r[4])}</div></div><div class="small muted" style="white-space:nowrap">${r[0].slice(5)} ${r[1]}</div></div>`).join('');
+}
+let mopsBy = 'hold';
+function newsView() {
+  const N = NW(), R = D.rotation || {themes: []};
+  if (!N.themes) return '<div class="card muted">還沒有新聞資料，下一次盤後更新會開始抓。</div>';
+  const rising = (N.rising || []).map(([name, n, ratio, rank, r1]) => `<div class="it" onclick="openTheme('${esc(name)}')"><div><span class="name" style="font-size:15px">${esc(name)}</span>
+      ${rank ? `<span class="small muted"> 族群第 ${rank} 名</span>` : ''}${rank && (rank > 10 || (r1 ?? 0) <= 0) ? ' <span class="tag" style="font-size:11px;border-color:#6b4e12;color:#fcd34d">股價還沒跟上</span>' : ''}
+      <div class="m">24 小時 ${n} 則，是平常的 ${fmt(ratio, 1)} 倍</div></div><div class="px ${cls(r1)}">${r1 == null ? '' : sgn(r1) + '%'}</div></div>`).join('');
+  const top = R.themes.filter(t => ((N.themes[t.name] || {}).items || []).length).slice(0, 8);
+  const blocks = top.map(t => { const x = N.themes[t.name];
+    return `<div class="card"><div class="row tap" onclick="openTheme('${esc(t.name)}')"><div><b>${esc(t.name)}</b> <span class="small muted">第 ${t.rank} 名${x.n != null ? '・24 小時 ' + x.n + ' 則' : ''}</span></div><span class="${cls(t.r1)}">${sgn(t.r1)}%</span></div>
+      ${x.items.slice(0, 3).map(it => newsItem(it)).join('')}</div>`; }).join('');
+  const held = new Set(D.holdings.map(h => h.code)), mainCodes = new Set();
+  R.themes.slice(0, 8).forEach(t => t.members.forEach(m => mainCodes.add(m[0])));
+  const recent = N.mops_recent || [];
+  const pick = mopsBy === 'hold' ? recent.filter(r => held.has(r[2])) : mopsBy === 'main' ? recent.filter(r => mainCodes.has(r[2])) : recent;
+  const mineNews = D.holdings.filter(h => (N.stocks || {})[h.code]).map(h => `<div class="card"><div class="row tap" onclick="openStock('${h.code}')"><b>${esc(h.name)}</b><span class="code">${h.code}</span></div>${N.stocks[h.code].slice(0, 3).map(it => newsItem(it, false)).join('')}</div>`).join('');
+  return `<div class="muted small" style="margin:0 2px 8px">新聞整理到 ${N.at || '–'}。點標題會開原始新聞。${(N.heat_days || 0) < 3 ? '新聞熱度要累積幾天才比得出「比平常多」。' : ''}</div>`
+    + (rising ? `<h2>新聞突然變多的族群</h2><div class="card list">${rising}</div><div class="hint" style="margin-top:-4px;margin-bottom:8px">新聞先熱、股價還沒跟上的族群，常是下一波題材的早期訊號，但也可能只是消息面。</div>` : '')
+    + `<h2>主流族群的新聞</h2>` + (blocks || '<div class="card muted small">前幾名族群這兩天沒有新聞。</div>')
+    + (mineNews ? `<h2>持股新聞</h2>` + mineNews : '')
+    + `<h2>重大訊息（公開資訊觀測站）</h2><div class="chips" style="position:static">${[['hold', '持股'], ['main', '主流族群'], ['all', '全部']].map(([k, l]) => `<button class="${mopsBy === k ? 'on' : ''}" onclick="mopsBy='${k}';render()">${l}</button>`).join('')}</div>
+      <div class="card list">${pick.length ? mopsRows(pick.slice(0, 60)) : '<div class="muted small">最近三天沒有。</div>'}</div>`
+    + `<h2>盤勢</h2><div class="card">${(N.market || []).slice(0, 10).map(it => newsItem(it)).join('') || '<div class="muted small">沒有資料</div>'}</div>`;
+}
+function stockNewsCard(code) {
+  const N = NW(), rv = (N.revenue || {})[code], mo = (N.mops || {})[code] || [], ns = (N.stocks || {})[code] || [];
+  if (!rv && !mo.length && !ns.length) return '';
+  return `<div class="card">${rv ? `<div class="chart-t"><b>月營收（${rv[0]}）</b>${rv[5] ? '<span class="tag up">創新高</span>' : ''}</div>
+      <div class="kv"><div><small>營收</small>${fmt(rv[1], 1)} 億</div><div><small>月增</small><span class="${cls(rv[2])}">${sgn(rv[2], 1)}%</span></div><div><small>年增</small><span class="${cls(rv[3])}">${sgn(rv[3], 1)}%</span></div><div><small>累計年增</small><span class="${cls(rv[4])}">${sgn(rv[4], 1)}%</span></div></div>` : ''}
+    ${mo.length ? `<div class="chart-t"><b>重大訊息</b></div><div class="list">${mopsRows(mo.map(m => [m[0], m[1], code, '', m[2]]))}</div>` : ''}
+    ${ns.length ? `<div class="chart-t"><b>相關新聞</b></div>${ns.map(it => newsItem(it, false)).join('')}` : ''}</div>`;
+}
+function themeNewsCard(t) {
+  const x = (NW().themes || {})[t.name], med = revMedian(t.members.map(m => m[0]));
+  if (!x && med == null) return '';
+  return `<div class="card"><div class="chart-t"><b>消息面與基本面</b></div>
+    <div class="kv"><div><small>24 小時新聞</small>${x && x.n != null ? x.n + ' 則' : '–'}</div><div><small>平常每天</small>${x && x.base != null ? fmt(x.base, 1) : '–'}</div><div><small>熱度倍數</small>${x && x.ratio != null ? fmt(x.ratio, 1) : '–'}</div><div><small>營收年增中位數</small><span class="${cls(med)}">${med == null ? '–' : sgn(med, 1) + '%'}</span></div></div>
+    ${x && x.items.length ? x.items.map(it => newsItem(it)).join('') : '<div class="muted small" style="margin-top:6px">這兩天沒有新聞。</div>'}</div>`;
 }
 
 // ---------- stock detail ----------
@@ -589,6 +660,7 @@ function stockView(s) {
     <div class="tags">${readout(s)}</div>
     ${rsOf(s.code) != null ? `<div class="tags"><span class="tag ${rsOf(s.code) >= 80 ? 'up' : rsOf(s.code) <= 20 ? 'down' : ''}">RS ${rsOf(s.code)}（相對強度，99 最強）</span></div>` : ''}
     ${themeChips(s.code) ? `<div class="tags"><span class="muted small">所屬族群 </span>${themeChips(s.code)}</div>` : ''}</div>
+  ${stockNewsCard(s.code)}
 
   <div class="card"><div class="chart-t"><b>K 線</b><span class="seg">${[60, 120].map(r => `<button class="${range === r ? 'on' : ''}" onclick="range=${r};render()">${r} 日</button>`).join('')}</span></div>
     ${candleChart(s, from)}
@@ -639,7 +711,7 @@ function closeStock() { curStock = null; curTheme = null; render(); }
 function render() {
   const inStock = curStock != null, inTheme = !inStock && curTheme != null, sub = inStock || inTheme;
   $('#backBtn').classList.toggle('hidden', !sub);
-  ['hold', 'find', 'rank', 'group'].forEach(t => $('#t-' + t).classList.toggle('hidden', sub || t !== curTab));
+  ['hold', 'find', 'rank', 'group', 'news'].forEach(t => $('#t-' + t).classList.toggle('hidden', sub || t !== curTab));
   $('#t-stock').classList.toggle('hidden', !inStock);
   $('#t-theme').classList.toggle('hidden', !inTheme);
   document.querySelectorAll('nav.tabs button').forEach(x => x.classList.toggle('on', !sub && x.dataset.t === curTab));
@@ -661,6 +733,7 @@ function render() {
   if (curTab === 'find') { if (!el.innerHTML) { el.innerHTML = findView(); $('#q').oninput = e => doSearch(e.target.value); } }
   if (curTab === 'rank') el.innerHTML = rankView();
   if (curTab === 'group') el.innerHTML = groupView();
+  if (curTab === 'news') el.innerHTML = newsView();
 }
 
 function show(data) {

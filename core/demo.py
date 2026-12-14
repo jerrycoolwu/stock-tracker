@@ -129,4 +129,34 @@ def build(con, cfg):
     for h in cfg["holdings"]:
         if h.get("market") == "US":
             db.save_us(con, h["code"], s)
+    _demo_news(con, cfg, rng, universe, days)
     db.set_meta(con, "updated_at", "示範資料")
+
+
+def _demo_news(con, cfg, rng, universe, days):
+    import time
+    from . import news
+    news.ensure(con)
+    now = int(time.time())
+    ths = news.all_themes(cfg)
+    for k, (name, codes) in enumerate(ths.items()):
+        items = []
+        for j in range(rng.randint(2, 9)):
+            c = rng.choice(codes)
+            items.append({"title": f"示範新聞：{name}需求{rng.choice(['升溫', '回溫', '持平'])}，示範{c}（{c}）{rng.choice(['接單', '擴產', '法說'])} {j}",
+                          "src": rng.choice(["示範日報", "示範財經"]), "url": "https://example.com/n" + str(k * 10 + j),
+                          "ts": now - rng.randint(0, 2 * 86400)})
+        news.save_items(con, items, "t:" + name)
+        for d in range(6):
+            day = (days[-1] - __import__("datetime").timedelta(days=d)).isoformat()
+            n = rng.randint(2, 6) if not (k % 9 == 0 and d == 0) else 14
+            con.execute("INSERT OR REPLACE INTO news_count VALUES (?,?,?)", (day, "t:" + name, n))
+    news.save_items(con, [{"title": f"示範盤勢：台股收漲 {i} 點", "src": "示範社", "url": "https://example.com/m" + str(i),
+                           "ts": now - i * 1800} for i in range(8)], "mkt")
+    d0 = days[-1].isoformat()
+    con.executemany("INSERT OR IGNORE INTO mops VALUES (?,?,?,?,?)",
+                    [(d0, "17:30", c, f"示範{c}", "公告本公司董事會決議示範事項") for c in universe[:40]])
+    con.executemany("INSERT OR REPLACE INTO revenue VALUES (?,?,?,?,?,?,?)",
+                    [("2026-11", c, f"示範{c}", rng.uniform(1, 500), rng.gauss(0, 10), rng.gauss(10, 30), rng.gauss(8, 20))
+                     for c in universe])
+    con.commit()
