@@ -973,6 +973,15 @@ function rankView() {
       `<div class="list">${l.rows.length ? l.rows.map(r => stockRow(r.code, r.m)).join('') : '<div class="muted small">今天沒有符合的股票</div>'}</div>`
       + (sec.key === 'pattern' && l.rows.length ? addAllBtn(l.rows.map(r => r.code)) : ''), i < 2)).join('');
 }
+function valCard(s) {
+  const v = s.fund; if (!v) return '';
+  const pe = v.pe ? fmt(v.pe, 1) : '虧損或無', fpe = v.fpe ? fmt(v.fpe, 1) : (v.q != null && v.q <= 0 ? '單季虧損' : '–');
+  return fold('val', '本益比', `近四季 ${pe}・預估 ${fpe}`, `<div class="kv">
+    <div><small>近四季本益比</small>${pe}</div><div><small>近四季 EPS</small>${v.ttm != null ? fmt(v.ttm) : '–'}</div>
+    <div><small>預估本益比</small>${fpe}</div><div><small>${esc(v.q_label || '最新一季')} EPS</small>${v.q != null ? fmt(v.q) : '–'}</div>
+    <div><small>殖利率</small>${v.dy != null ? fmt(v.dy) + '%' : '–'}</div><div><small>股價淨值比</small>${v.pb != null ? fmt(v.pb) : '–'}</div></div>
+    <div class="hint" style="text-align:left">近四季本益比是交易所公布的（${esc(v.date || '–')}，財報到 ${esc(v.fq || '–')}）。預估本益比＝收盤價 ÷（最新一季單季 EPS × 4），EPS 來自公開資訊觀測站；季節性強的公司會失真。</div>`);
+}
 function addAllBtn(codes) {
   const w = watch(), left = codes.filter(c => !w.includes(c));
   return `<div style="margin-top:8px">${left.length ? `<button class="ghost" onclick="addAllWatch('${left.join(',')}')">☆ 這 ${left.length} 檔加入自選股</button>` : '<span class="muted small">這些都已在自選股（查股票頁）</span>'}</div>`;
@@ -1362,6 +1371,7 @@ function stockView(s) {
     ${lineChart([{data: cut(R), color: '#a78bfa', w: 1.4}], {h: 60, refs: [30, 70], d: 0, ax: axP})}
     <div class="chart-t"><b>MACD</b><span><i style="background:#f59e0b"></i>DIF ${fmt(lastNum(dif)[0])}</span><span><i style="background:#60a5fa"></i>DEA ${fmt(lastNum(dea)[0])}</span></div>
     ${histChart(cut(hist), 70, axP.replace(/l$/, 'b'))}`)}
+  ${valCard(s)}
   ${fold('flow', '三大法人', `外資 ${sumF}・投信 ${sumT}`, `<div class="chart-t"><span><i style="background:#60a5fa"></i>外資</span><span><i style="background:#f59e0b"></i>投信</span><span><i style="background:#8b95a5"></i>自營</span><span>近 ${fn} 日，到 ${fd[fd.length - 1] || '–'}（張）</span></div>
     ${barsChart([s.f || [], s.t || [], s.d || []], ['#60a5fa', '#f59e0b', '#8b95a5'], 110, `f,0,${fn},b`)}
     <table style="margin-top:6px"><tr><th></th><th>今日</th><th>5 日</th><th>20 日</th><th>連續</th></tr>${flowRows}</table>

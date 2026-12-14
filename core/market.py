@@ -4,6 +4,8 @@ every listed/OTC common stock, and ranked lists (法人, 大戶, 信用, 技術,
 Everything here reads the SQLite history only; no network."""
 from collections import defaultdict
 
+from . import fund
+
 N_DAYS = 120     # trading days of price history per stock
 N_FLOW = 60      # trading days of 法人 / 融資融券 / 借券 per stock
 N_WEEKS = 26     # weeks of 集保 summary per stock
@@ -161,8 +163,12 @@ def load(con):
             wk[r[1]].append([r[0], round(r[2], 2), round(r[3], 2), round(r[4], 2), int(r[5])])
     # ETFs get their own page but stay out of rankings, 族群 and market breadth
     E = {c: S.pop(c) for c in list(S) if c.startswith("00")}
+    try:
+        F = fund.load(con)
+    except Exception:  # noqa: BLE001 - 本益比只是加分項
+        F = {"pe": {}, "pe_date": None, "q": {}, "q_label": None}
     return {"dates": dates, "fdates": fdates, "S": S, "E": E, "names": names, "mkt": mkt, "ind": ind,
-            "qfii": qf, "qfii_date": qd, "weeks": wk, "week_dates": weeks}
+            "qfii": qf, "qfii_date": qd, "weeks": wk, "week_dates": weeks, "fund": F}
 
 
 # ------------------------------------------------------------ per-stock pack
@@ -176,7 +182,27 @@ def stock_pack(M, code):
             "industry": M["ind"].get(code, ""), "dates": M["dates"], "fdates": M["fdates"],
             "o": _r2(s["o"]), "h": _r2(s["h"]), "l": _r2(s["l"]), "c": _r2(s["c"]), "v": s["v"],
             "f": s["f"], "t": s["t"], "d": s["d"], "mf": s["mf"], "ms": s["ms"], "sb": s["sb"], "ss": s.get("ss"),
-            "qfii": M["qfii"].get(code), "qfii_date": M["qfii_date"], "w": M["weeks"].get(code, [])}
+            "qfii": M["qfii"].get(code), "qfii_date": M["qfii_date"], "w": M["weeks"].get(code, []),
+            "fund": fund_of(M, code)}
+
+
+def fund_of(M, code):
+    """個股頁用：近四季本益比、殖利率、淨值比、財報季，以及最新單季 EPS 與預估本益比。"""
+    F = M.get("fund") or {}
+    s = M["S"].get(code) or M["E"].get(code)
+    px = s["c"][-1] if s else None
+    p = (F.get("pe") or {}).get(code)
+    q = (F.get("q") or {}).get(code)
+    if not p and q is None:
+        return None
+    out = {"date": F.get("pe_date"), "fq": p[3] if p else None}
+    if p:
+        out.update({"pe": p[0], "dy": p[1], "pb": p[2],
+                    "ttm": round(px / p[0], 2) if px and p[0] else None})
+    if q is not None:
+        out.update({"q": q, "q_label": F.get("q_label"),
+                    "fpe": round(px / (q * 4), 1) if px and q > 0 else None})
+    return out
 
 
 def index_list(M):
@@ -270,6 +296,44 @@ def flow_patterns(M, n=PAT_DAYS):
     return _top(A, 30), _top(B, 30)
 
 
+def pe_screens(M):
+    F = M.get("fund") or {}
+    P, Q, lab = F.get("pe") or {}, F.get("q") or {}, F.get("q_label")
+    if not P and not Q:
+        return None
+    S = M["S"]
+    trail, fwd, grow = [], [], []
+    for c, s in S.items():
+        px = s["c"][-1]
+        if not px or (s["val"][-1] or 0) < MIN_VALUE:
+            continue
+        p = (P.get(c) or [None])[0]
+        q = Q.get(c)
+        fpe = px / (q * 4) if q is not None and q > 0 else None
+        if p and p >= 1:
+            ttm = px / p
+            m = f"本益比 {p:.1f}｜近四季 EPS {ttm:.2f}"
+            if P[c][1]:
+                m += f"｜殖利率 {P[c][1]:.1f}%"
+            trail.append(_row(M, c, m, p))
+        if fpe and fpe >= 1:
+            m = f"預估本益比 {fpe:.1f}｜{lab} EPS {q:.2f}（×4＝{q * 4:.2f}）"
+            if p:
+                m += f"｜近四季本益比 {p:.1f}"
+            fwd.append(_row(M, c, m, fpe))
+            if p and fpe <= p * 0.7 and fpe <= 25:
+                grow.append(_row(M, c, f"預估 {fpe:.1f} 倍，比近四季 {p:.1f} 倍低 {(1 - fpe / p) * 100:.0f}%｜{lab} EPS {q:.2f}",
+                                 fpe))
+    fq = next((v[3] for v in P.values() if v[3]), "")
+    note = (f"近四季本益比是證交所、櫃買中心公布的（{F.get('pe_date') or '–'}，財報到 {fq or '–'}）。"
+            f"預估本益比＝收盤價 ÷（{lab or '最新一季'} 單季 EPS × 4），EPS 來自公開資訊觀測站，單季＝本季累計減上季累計。"
+            "虧損、沒有財報或成交值不到 2000 萬的不列。季節性強的公司單季×4 會失真，只當參考。")
+    return {"key": "pe", "title": "低本益比", "note": note, "lists": [
+        {"title": "近四季本益比最低", "rows": _top(trail, 50, reverse=False)},
+        {"title": f"預估本益比最低（{lab or '最新一季'} EPS × 4）", "rows": _top(fwd, 50, reverse=False)},
+        {"title": "預估本益比 25 倍以下、比近四季低 30% 以上（獲利變好）", "rows": _top(grow, 50, reverse=False)}]}
+
+
 def screens(M):
     S, out = M["S"], []
     codes = list(S)
@@ -284,6 +348,11 @@ def screens(M):
             "只是挑出值得觀察的型態，不是買賣建議。", [
                 {"title": "法人一直買、融資減少、股價沒漲", "rows": A},
                 {"title": "股價一直漲、法人融資都沒追、量夠", "rows": B}])
+
+    # ---- 本益比
+    pe_sec = pe_screens(M)
+    if pe_sec:
+        out.append(pe_sec)
 
     # ---- 法人
     have_inst = any(S[c]["f"][-1] is not None for c in codes)

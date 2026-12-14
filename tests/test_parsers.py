@@ -536,3 +536,32 @@ class FlowPatterns(unittest.TestCase):
         sec = market.screens({**M, "week_dates": [], "weeks": {}})[0]
         self.assertEqual(sec["key"], "pattern")
         self.assertEqual(len(sec["lists"]), 2)
+
+
+class Fund(unittest.TestCase):
+    def test_parsers(self):
+        from core import fund
+        tw = {"stat": "OK", "fields": ["證券代號", "證券名稱", "收盤價", "殖利率(%)", "股利年度", "本益比", "股價淨值比", "財報年/季"],
+              "data": [["2330", "台積電", "1000.00", "1.50", 114, "20.50", "6.00", "115/3"],
+                       ["1234", "虧損", "10.00", "0.00", 114, "-", "0.80", "115/3"]]}
+        r = fund.parse_twse_pe(tw)
+        self.assertEqual(r["2330"]["pe"], 20.5)
+        self.assertEqual(r["2330"]["fq"], "115Q3")
+        self.assertIsNone(r["1234"]["pe"])
+        tp = {"tables": [{"fields": ["股票代號", "公司名稱", "本益比", "每股股利", "股利年度", "殖利率(%)", "股價淨值比", "財報年/季"],
+                          "data": [["2317", "示範", "11.33", "0.5", 114, "0.96", "1.60", "115Q3"]]}]}
+        self.assertEqual(fund.parse_tpex_pe(tp)["2317"]["pe"], 11.33)
+        html_ = ("<table class='hasBorder'><tr><th>公司代號</th><th>公司名稱</th><th>營業收入</th><th>基本每股盈餘（元）</th></tr>"
+                 "<tr><td>2330</td><td>示範</td><td>1,000</td><td>78.75</td></tr>"
+                 "<tr><td>1234</td><td>示範</td><td>10</td><td>-0.50</td></tr></table>")
+        self.assertEqual(fund.parse_mops_eps(html_), {"2330": 78.75, "1234": -0.5})
+
+    def test_seasons_and_single(self):
+        import datetime as dt
+        from core import fund
+        self.assertEqual(fund.seasons_for(dt.date(2026, 12, 14)), ((115, 3), (115, 2)))
+        self.assertEqual(fund.seasons_for(dt.date(2027, 2, 1)), ((115, 3), (115, 2)))
+        self.assertEqual(fund.seasons_for(dt.date(2027, 4, 10)), ((115, 4), (115, 3)))
+        self.assertEqual(fund.seasons_for(dt.date(2027, 6, 1)), ((116, 1), None))
+        self.assertEqual(fund.single_quarter({"2330": 78.75, "1234": 1.0}, {"2330": 49.33}, 3), {"2330": 29.42})
+        self.assertEqual(fund.single_quarter({"2330": 20.0}, {}, 1), {"2330": 20.0})

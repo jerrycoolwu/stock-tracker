@@ -3,7 +3,7 @@ Numbers are random and mean nothing."""
 import datetime as dt
 import random
 
-from . import db, update
+from . import db, fund, update
 
 
 class DemoFeed:
@@ -118,6 +118,25 @@ def build(con, cfg):
             db.save_tdcc_sum(con, [{"date": w, "code": c, "holders": 5000 + i * rng.randint(-50, 50),
                                     "big": big + i * rng.gauss(0, 0.3), "whale": big * 0.7,
                                     "retail": 15, "big_holders": 40} for i, w in enumerate(wk)])
+    # 本益比與每季 EPS
+    fund.ensure(con)
+    (ly, ls), prev = fund.seasons_for(today)
+    last_close = {r[0]: r[1] for r in con.execute(
+        "SELECT code, close FROM quotes WHERE date=(SELECT max(date) FROM quotes)")}
+    pe_rows, eps_rows = [], []
+    for c, px in last_close.items():
+        if not px:
+            continue
+        q = rng.gauss(px / 60, px / 50)                 # 單季 EPS，有些會是負的
+        cum_prev = q * (ls - 1) * rng.uniform(0.6, 1.4)
+        ttm = q * 4 * rng.uniform(0.6, 1.3)
+        pe_rows.append((days[-1].isoformat(), c, round(px / ttm, 2) if ttm > 0 else None,
+                        round(rng.uniform(0, 7), 2), round(rng.uniform(0.6, 6), 2), f"{ly}Q{ls}"))
+        eps_rows.append((ly, ls, c, round(cum_prev + q, 2), today.isoformat()))
+        if prev:
+            eps_rows.append((prev[0], prev[1], c, round(cum_prev, 2), today.isoformat()))
+    con.executemany("INSERT OR REPLACE INTO pe VALUES (?,?,?,?,?,?)", pe_rows)
+    con.executemany("INSERT OR REPLACE INTO eps VALUES (?,?,?,?,?)", eps_rows)
     inds = ["半導體", "電子零組件", "電腦及週邊", "光電", "通信網路"]
     db.save_industry(con, {c: inds[i % len(inds)] for i, c in enumerate(universe)})
     db.save_sector_index(con, days[-1].isoformat(),
