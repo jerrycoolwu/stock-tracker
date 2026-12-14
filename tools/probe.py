@@ -109,6 +109,29 @@ def show_swagger(name, url, keys=("重大訊息", "營業收入", "營收")):
                 print("PATH", path, short(op.get("summary") or op.get("description"), 120))
 
 
+if os.environ.get("PROBE_SET") == "pe":
+    show("twse_bwibbu_open", "https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL")
+    show("twse_bwibbu_rwd", f"https://www.twse.com.tw/rwd/zh/afterTrading/BWIBBU_d?date={D}&selectType=ALL&response=json")
+    show("tpex_pe_open", "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis")
+    show("tpex_pe_new", f"https://www.tpex.org.tw/www/zh-tw/afterTrading/peQryDate?date={SL}&response=json")
+    for suf in ("ci", "basi", "bd", "fh", "ins", "mim"):
+        show(f"twse_is_{suf}", f"https://openapi.twse.com.tw/v1/opendata/t187ap06_L_{suf}")
+    for suf in ("ci", "basi"):
+        show(f"tpex_is_{suf}", f"https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap06_O_{suf}")
+    show("twse_eps_ind", "https://openapi.twse.com.tw/v1/opendata/t187ap14_L")
+    show_swagger("twse_swagger", "https://openapi.twse.com.tw/v1/swagger.json", ("每股盈餘", "本益比", "損益"))
+    show_swagger("tpex_swagger", "https://www.tpex.org.tw/openapi/swagger.json", ("每股盈餘", "本益比", "損益"))
+    q = "encodeURIComponent=1&step=1&firstin=1&off=1&isQuery=Y&TYPEK=sii&year=115&season=02"
+    for host in ("mops.twse.com.tw", "mopsov.twse.com.tw"):
+        try:
+            raw = net.get(f"https://{host}/mops/web/ajax_t163sb04?{q}", timeout=40, retries=1)
+            txt = raw.decode("utf-8", "replace")
+            print(f"\n===== mops {host} bytes", len(raw), "has_eps", "每股盈餘" in txt, "tables", txt.count("<table"))
+            print(txt[:300].replace("\n", " "))
+        except Exception as e:  # noqa: BLE001
+            print(f"\n===== mops {host} ERROR", str(e)[:200])
+    sys.exit(0)
+
 if os.environ.get("PROBE_SET") == "div":
     show("twse_twt48u_open", "https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL")
     show("twse_twt48u_rwd", "https://www.twse.com.tw/rwd/zh/exRight/TWT48U?response=json")
