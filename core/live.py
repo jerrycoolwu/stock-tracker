@@ -14,6 +14,14 @@ from . import net, snapshot, sources, update
 INDEX_KEYS = {"tse_t00.tw": "加權指數", "otc_o00.tw": "櫃買指數"}
 
 
+def themes(cfg):
+    """Same theme list as the daily page: themes plus concept groups."""
+    t = dict(cfg.get("themes") or {})
+    for g, codes in (cfg.get("concept_groups") or {}).items():
+        t.setdefault(g, codes)
+    return t
+
+
 def _keys(codes):
     # MIS needs the market; asking both ways is cheap and the empty one is ignored.
     out = []
@@ -42,7 +50,7 @@ def build(cfg, quotes):
     hold_codes = [h["code"] for h in cfg["holdings"] if h.get("market", "TW") != "US"]
     hold = {c: quotes[c] for c in hold_codes if c in quotes}
     groups = []
-    for name, codes in (cfg.get("concept_groups") or {}).items():
+    for name, codes in themes(cfg).items():
         qs = [quotes[c] for c in codes if c in quotes]
         if len(qs) < 3:
             continue
@@ -71,7 +79,7 @@ def main(out_path):
         print("::error::沒有設定 TRACKER_SNAPSHOT_PASSWORD")
         return 1
     codes = sorted({h["code"] for h in cfg["holdings"] if h.get("market", "TW") != "US"}
-                   | {c for cs in (cfg.get("concept_groups") or {}).values() for c in cs})
+                   | {c for cs in themes(cfg).values() for c in cs})
     quotes, bad = fetch(list(INDEX_KEYS) + _keys(codes))
     data = build(cfg, quotes)
     print(f"即時報價：{len(quotes) - len(data['index'])} 檔，指數 {len(data['index'])} 個，失敗批次 {bad}，族群 {len(data['groups'])} 個，"
