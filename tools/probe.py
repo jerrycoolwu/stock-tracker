@@ -95,6 +95,26 @@ def show_rss(name, url):
         print("   ITEM", it[:500].replace("\n", " "))
 
 
+def show_swagger(name, url):
+    print(f"\n===== {name}")
+    try:
+        js = json.loads(net.get(url, timeout=40, retries=1).decode("utf-8-sig"))
+    except Exception as e:  # noqa: BLE001
+        print("ERROR", str(e)[:300])
+        return
+    for path, ops in (js.get("paths") or {}).items():
+        for op in ops.values():
+            txt = json.dumps(op, ensure_ascii=False)
+            if any(k in txt for k in ("重大訊息", "營業收入", "營收")):
+                print("PATH", path, short(op.get("summary") or op.get("description"), 120))
+
+
+if os.environ.get("PROBE_SET") == "news2":
+    show_swagger("tpex_swagger", "https://www.tpex.org.tw/openapi/swagger.json")
+    show_swagger("twse_swagger", "https://openapi.twse.com.tw/v1/swagger.json")
+    show("twse_revenue", "https://openapi.twse.com.tw/v1/opendata/t187ap05_L")
+    sys.exit(0)
+
 if os.environ.get("PROBE_SET") == "news":
     for n, u in NEWS_URLS:
         (show if "openapi" in u else show_rss)(n, u)
