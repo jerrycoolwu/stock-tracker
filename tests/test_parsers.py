@@ -381,3 +381,19 @@ class Watch(unittest.TestCase):
         for want in ("跌破 20 日均線", "大跌 10.0%", "外資連賣 3 天", "融資 5 天增加 20%", "大戶上週減少 0.50%", "重大訊息：公告", "年減 30%", "20 日均量的 10.0 倍"):
             self.assertTrue(any(want in t for t in texts), want)
         self.assertEqual(watch.items_for(M, "9999"), [("warn", "沒有這檔的行情資料")])
+
+
+class HoldingsCost(unittest.TestCase):
+    def test_codes_shares_cost(self):
+        import tracker
+        h = tracker.parse_holdings("2330:1000:580, 0050, AAPL:US:10:190.5\n2317")
+        self.assertEqual(h[0], {"code": "2330", "name": "2330", "shares": 1000.0, "cost": 580.0})
+        self.assertEqual(h[1], {"code": "0050", "name": "0050"})
+        self.assertEqual(h[2]["market"], "US")
+        self.assertEqual((h[2]["shares"], h[2]["cost"]), (10.0, 190.5))
+        self.assertEqual(h[3], {"code": "2317", "name": "2317"})
+
+    def test_json(self):
+        import tracker
+        h = tracker.parse_holdings('[{"code": "2330", "shares": "1,000", "cost": 580}]')
+        self.assertEqual((h[0]["shares"], h[0]["cost"]), (1000.0, 580.0))

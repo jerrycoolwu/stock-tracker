@@ -38,6 +38,12 @@ def _close_quotes(con):
                            "pct": r["pct"], "value": r["value"], "limit_up": None} for r in rows}
 
 
+def _fx(con):
+    """Latest US dollar rate in NT dollars, or None."""
+    r = con.execute("SELECT date, close FROM us_daily WHERE symbol='TWD=X' ORDER BY date DESC LIMIT 1").fetchone()
+    return {"date": r["date"], "rate": r["close"]} if r and r["close"] else None
+
+
 def collect(con, cfg):
     qdate, quotes = _close_quotes(con)
     holds = []
@@ -48,7 +54,8 @@ def collect(con, cfg):
             holds.append({"code": code, "name": h.get("name", code), "market": "US", "us": us,
                           "price": us[-1]["close"] if us else None,
                           "pct": (us[-1]["close"] / us[-2]["close"] - 1) * 100 if len(us) > 1 else None,
-                          "price_date": us[-1]["date"] if us else None})
+                          "price_date": us[-1]["date"] if us else None,
+                          "shares": h.get("shares"), "cost": h.get("cost")})
             continue
         bh = analytics.big_holder_series(con, code, cfg)
         inst = analytics.inst_series(con, code, 20)
@@ -59,7 +66,8 @@ def collect(con, cfg):
                       "price": ps[-1]["close"] if ps else None, "pct": ps[-1]["pct"] if ps else None,
                       "price_date": ps[-1]["date"] if ps else None,
                       "bh": bh[-12:], "inst": inst, "inst_sum": summ, "px": ps,
-                      "signals": analytics.signals(bh, summ)})
+                      "signals": analytics.signals(bh, summ),
+                      "shares": h.get("shares"), "cost": h.get("cost")})
     ind_date, inds = analytics.industry_ranking(con)
     idx_d = con.execute("SELECT max(date) FROM sector_index").fetchone()[0]
     idx = [dict(r) for r in con.execute(
@@ -68,7 +76,7 @@ def collect(con, cfg):
     return {"generated": update.now_tpe().strftime("%Y-%m-%d %H:%M"),
             "quote_date": qdate, "tdcc_week": con.execute("SELECT max(date) FROM tdcc").fetchone()[0],
             "inst_date": con.execute("SELECT max(date) FROM inst").fetchone()[0],
-            "holdings": holds, "groups": groups, "industries": inds[:40], "industry_date": ind_date,
+            "holdings": holds, "fx": _fx(con), "groups": groups, "industries": inds[:40], "industry_date": ind_date,
             "sector_index": idx, "sector_date": idx_d}
 
 

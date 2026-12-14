@@ -21,20 +21,42 @@ sys.path.insert(0, HERE)
 from core import db, net, server, sources, update  # noqa: E402
 
 
+def _num(x):
+    try:
+        v = float(str(x).replace(",", "").strip())
+    except ValueError:
+        return None
+    return v if v > 0 else None
+
+
 def parse_holdings(text):
-    """'2330,2317,AAPL:US' or a JSON list -> holdings list."""
+    """'2330,2317,AAPL:US' or a JSON list -> holdings list.
+
+    Shares and average cost may follow the code: '2330:1000:580' is 1000
+    shares bought at 580 on average, 'AAPL:US:10:190' is the same for a US
+    stock (cost in US dollars). Either part can be left out."""
     text = text.strip()
     if text.startswith("["):
-        return json.loads(text)
+        out = json.loads(text)
+        for h in out:
+            for k in ("shares", "cost"):
+                if k in h:
+                    h[k] = _num(h[k])
+        return out
     out = []
     for part in text.replace("\n", ",").split(","):
-        part = part.strip()
-        if not part:
+        bits = [b.strip() for b in part.strip().split(":")]
+        if not bits[0]:
             continue
-        code, _, mk = part.partition(":")
-        h = {"code": code.strip(), "name": code.strip()}
-        if mk.strip().upper() == "US":
+        h = {"code": bits[0], "name": bits[0]}
+        rest = bits[1:]
+        if rest and rest[0].upper() == "US":
             h["market"] = "US"
+            rest = rest[1:]
+        if len(rest) > 0 and _num(rest[0]):
+            h["shares"] = _num(rest[0])
+        if len(rest) > 1 and _num(rest[1]):
+            h["cost"] = _num(rest[1])
         out.append(h)
     return out
 

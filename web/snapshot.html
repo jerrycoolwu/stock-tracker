@@ -480,6 +480,51 @@ function digestCard() {
     ${run ? `<div class="muted small" style="margin-top:8px">盤中每 15 分鐘自動更新。要馬上更新：<a href="${run}" target="_blank" rel="noopener">GitHub 執行頁</a> 按 Run workflow，1 分鐘後按刷新。</div>` : ''}</div>`;
 }
 let holdDetail = null;
+let posEdit = false;
+const wan = v => v == null || isNaN(v) ? '–' : fmt(v / 1e4, Math.abs(v) >= 1e6 ? 0 : 1) + ' 萬';
+const sgnW = v => v == null || isNaN(v) ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + wan(Math.abs(v));
+function nowOf(h) {
+  if (h.market !== 'US') { const q = liveFor(h); if (q && LIVE.at.slice(0, 10) > (h.price_date || '')) return {price: q.price, pct: q.pct}; }
+  return {price: h.price, pct: h.pct};
+}
+function posOf(h) {
+  const o = LS.get('pos', {})[h.code] || {}, shares = o.shares ?? h.shares, cost = o.cost ?? h.cost;
+  if (!shares) return null;
+  const fx = h.market === 'US' ? (D.fx && D.fx.rate) || null : 1, n = nowOf(h);
+  const value = n.price != null && fx ? n.price * shares * fx : null;
+  const costV = cost && fx ? cost * shares * fx : null;
+  return {shares, cost, value, costV, pl: value != null && costV != null ? value - costV : null,
+          plPct: cost && n.price != null ? (n.price / cost - 1) * 100 : null,
+          day: value != null && n.pct != null ? value - value / (1 + n.pct / 100) : null, us: h.market === 'US', noFx: !fx};
+}
+function totals() {
+  const P = D.holdings.map(posOf).filter(Boolean);
+  if (!P.length) return null;
+  const ok = P.filter(p => p.value != null), withCost = ok.filter(p => p.costV != null);
+  const value = ok.reduce((a, p) => a + p.value, 0), costV = withCost.reduce((a, p) => a + p.costV, 0);
+  const pl = withCost.reduce((a, p) => a + p.pl, 0);
+  return {value, pl: withCost.length ? pl : null, plPct: costV ? pl / costV * 100 : null,
+          day: ok.reduce((a, p) => a + (p.day || 0), 0), n: P.length, missing: P.length - ok.length, noFx: P.some(p => p.noFx)};
+}
+function posEditor() {
+  const o = LS.get('pos', {});
+  const row = h => { const v = o[h.code] || {}, us = h.market === 'US';
+    return `<div class="hrow" style="grid-template-columns:minmax(0,1fr) 78px 86px"><div><div class="nm">${esc(h.name)}</div><div class="note muted">${esc(h.code)}${us ? '・美元' : ''}</div></div>
+      <input class="search" style="padding:6px" inputmode="decimal" data-pos="${esc(h.code)}" data-f="shares" placeholder="${h.shares ?? '股數'}" value="${v.shares ?? ''}">
+      <input class="search" style="padding:6px" inputmode="decimal" data-pos="${esc(h.code)}" data-f="cost" placeholder="${h.cost ?? '均價'}" value="${v.cost ?? ''}"></div>`; };
+  return `<div class="card"><div class="row"><b>持股成本</b><span class="muted small">股數　　均價</span></div>${D.holdings.map(row).join('')}
+    <div class="row" style="margin-top:10px;gap:8px"><button class="ghost" onclick="posEdit=false;render()">取消</button><button class="star on" style="flex:1;padding:8px" onclick="savePos()">儲存</button></div>
+    <div class="hint" style="text-align:left">台股股數以「股」計，1 張＝1000 股；均價是每股平均成本（含手續費更準）。美股填股數和美元均價，會用最新匯率換成台幣。
+    這裡填的只存在這支手機的瀏覽器。想讓每台裝置都看到，可以寫進 GitHub 密鑰 TRACKER_HOLDINGS，格式像 2330:1000:580、AAPL:US:10:190。</div></div>`;
+}
+function savePos() {
+  const o = {};
+  document.querySelectorAll('[data-pos]').forEach(el => {
+    const v = parseFloat(String(el.value).replace(/,/g, ''));
+    if (v > 0) (o[el.dataset.pos] ||= {})[el.dataset.f] = v;
+  });
+  LS.set('pos', o); posEdit = false; render();
+}
 function heroData() {
   const tw = D.holdings.filter(h => h.market !== 'US');
   const live = LIVE && LIVE.hold && LIVE.at.slice(0, 10) > (D.quote_date || '');
@@ -501,9 +546,15 @@ function heroCard() {
   const strong = G ? G.slice(0, 3).map(g => [g.name, g.avg]) : R ? R.themes.slice(0, 3).map(t => [t.name, t.r1]) : [];
   const weak = G ? G.slice(-2).reverse().map(g => [g.name, g.avg]) : [];
   const chip = ([n, v]) => `<span class="tag tap ${cls(v)}" onclick="openTheme('${esc(n)}')">${esc(n)} ${sgn(v, 1)}%</span>`;
-  return `<div class="card"><div class="hero-top"><div><div class="muted small">持股平均・${esc(H.label)}</div>
+  const T = totals();
+  const top = T && T.pl != null ? `<div class="hero-top"><div><div class="muted small">未實現損益・${esc(H.label)}</div>
+      <div class="hero-big ${cls(T.pl)}">${sgnW(T.pl)}</div><div class="small"><span class="muted">報酬 </span><span class="${cls(T.plPct)}">${sgn(T.plPct, 1)}%</span><span class="muted">・市值 ${wan(T.value)}</span></div></div>
+      <div class="small" style="text-align:right"><span class="muted">今日 </span><span class="${cls(T.day)}">${sgnW(T.day)}</span><div><span class="up">${H.up} 漲</span>　<span class="down">${H.down} 跌</span></div>${H.alerts ? `<div class="tag warn" style="margin:4px 0 0">${H.alerts} 檔要留意</div>` : ''}</div></div>
+      ${T.noFx ? '<div class="muted small">美股還沒有匯率，暫時沒算進總額。</div>' : ''}`
+    : `<div class="hero-top"><div><div class="muted small">持股平均・${esc(H.label)}</div>
       <div class="hero-big ${cls(H.avg)}">${H.avg == null ? '–' : sgn(H.avg) + '%'}</div></div>
-      <div class="small" style="text-align:right"><span class="up">${H.up} 漲</span>　<span class="down">${H.down} 跌</span>${H.alerts ? `<div class="tag warn" style="margin:4px 0 0">${H.alerts} 檔要留意</div>` : ''}</div></div>
+      <div class="small" style="text-align:right"><span class="up">${H.up} 漲</span>　<span class="down">${H.down} 跌</span>${H.alerts ? `<div class="tag warn" style="margin:4px 0 0">${H.alerts} 檔要留意</div>` : ''}</div></div>`;
+  return `<div class="card">${top}
     <div class="tiles">${tiles}</div>
     ${ix ? `<div class="mline">${ix}</div>` : ''}
     ${strong.length ? `<div class="mline"><span class="lbl">強勢</span>${strong.map(chip).join('')}${weak.length ? `<span class="lbl">弱勢</span>${weak.map(chip).join('')}` : ''}</div>` : ''}</div>`;
@@ -516,9 +567,10 @@ function holdRow(h) {
   const note = us ? `<span class="muted">美股・${esc(h.price_date || '沒抓到價格')}</span>`
     : first ? `<span class="${first[0] === 'up' ? 'up' : first[0] === 'down' ? 'down' : first[0] === 'warn' ? '' : 'muted'}">${esc(first[1])}</span>`
     : `<span class="muted">${esc(((D.rotation && D.rotation.code_themes || {})[h.code] || [])[0] || '')}</span>`;
+  const P = posOf(h), plNote = P && P.plPct != null ? `<span class="${cls(P.plPct)}">損益 ${sgn(P.plPct, 1)}%</span>${P.pl != null ? `<span class="muted">（${sgnW(P.pl)}）</span>` : ''}` : '';
   const series = us ? (h.us || []).map(x => x.close) : (h.px || []).map(x => x.close);
   return `<div class="hrow ${us ? '' : 'tap'}" ${us ? '' : `onclick="openStock('${h.code}')"`}>
-    <div><div class="nm">${esc(h.name)} <span class="code">${esc(h.code)}</span></div><div class="note ${first && first[0] === 'warn' ? 'warn' : ''}">${note}</div></div>
+    <div><div class="nm">${esc(h.name)} <span class="code">${esc(h.code)}</span></div><div class="note ${first && first[0] === 'warn' ? 'warn' : ''}">${plNote}${plNote ? '<span class="muted">・</span>' : ''}${note}</div></div>
     <div>${spark(series.slice(-30), null, 64, 26)}</div>
     <div class="pr">${fmt(price)}<br><span class="pill ${cls(pct)}">${pct == null ? '–' : sgn(pct) + '%'}</span></div></div>`;
 }
@@ -528,7 +580,8 @@ function holdView() {
   const w = watch().filter(c => !held.has(c));
   const list = !D.holdings.length ? '' : holdDetail ? D.holdings.map(holdCard).join('') : `<div class="card">${D.holdings.map(holdRow).join('')}</div>`;
   return heroCard() + (holdDetail ? watchCard() : '')
-    + `<div class="sec"><h2>持股</h2><button class="ghost" onclick="holdDetail=!holdDetail;LS.set('holdDetail',holdDetail);render()">${holdDetail ? '精簡' : '詳細'}</button></div>` + list
+    + `<div class="sec"><h2>持股</h2><span><button class="ghost" onclick="posEdit=!posEdit;render()">成本</button> <button class="ghost" onclick="holdDetail=!holdDetail;LS.set('holdDetail',holdDetail);render()">${holdDetail ? '精簡' : '詳細'}</button></span></div>`
+    + (posEdit ? posEditor() : '') + list
     + (w.length ? `<div class="sec"><h2>自選股</h2></div><div class="card list">${w.map(c => stockRow(c)).join('')}</div>` : '')
     + `<div class="hint">點股票看完整分析。盤中即時與族群細節在「族群」分頁；按「詳細」看大戶與法人。</div>`;
 }
@@ -806,6 +859,7 @@ function stockView(s) {
   const ro = readout(s).filter(x => !dup(x[1]));
   const tags = wt.concat(ro).map(([tone, x]) => `<span class="tag ${tone}">${esc(x)}</span>`).join('');
   const rs = rsOf(s.code), chips = themeChips(s.code);
+  const P = hold ? posOf(hold) : null;
   const sumF = lots(lastNum(s.f || [])[0]), sumT = lots(lastNum(s.t || [])[0]);
   return `<div class="card${hold ? ' held' : ''}">
     <div class="row"><div><span class="name" style="font-size:19px">${esc(s.name)}</span><span class="code">${s.code}・${s.market === 'otc' ? '上櫃' : '上市'}・${esc(s.industry || '')}</span></div>
@@ -813,6 +867,7 @@ function stockView(s) {
     <div class="hero-top" style="margin-top:8px"><div><div class="hero-big">${fmt(live ? q.price : cl)}</div><div class="muted small">${live ? '盤中即時 ' + esc(q.time.slice(0, 5)) : esc(s.dates[ci] || '') + ' 收盤'}</div></div>
       <span class="pill ${cls(live ? q.pct : pct)}" style="font-size:16px;padding:3px 10px">${sgn(live ? q.pct : pct)}%</span></div>
     <div class="kv" style="margin-top:8px"><div><small>開</small>${fmt(s.o[ci])}</div><div><small>高</small>${fmt(live ? q.high : s.h[ci])}</div><div><small>低</small>${fmt(live ? q.low : s.l[ci])}</div><div><small>量（張）</small>${fmt(live ? q.volume : s.v[ci], 0)}</div></div>
+    ${P ? `<div class="kv" style="margin-top:6px"><div><small>股數</small>${fmt(P.shares, 0)}</div><div><small>均價${P.us ? '（美元）' : ''}</small>${P.cost ? fmt(P.cost) : '–'}</div><div><small>市值</small>${wan(P.value)}</div><div><small>損益</small><span class="${cls(P.pl)}">${P.pl == null ? '–' : sgnW(P.pl)}</span> <span class="${cls(P.plPct)}" style="font-size:11px">${P.plPct == null ? '' : sgn(P.plPct, 1) + '%'}</span></div></div>` : hold ? `<div class="muted small" style="margin-top:6px">還沒填成本：在持股頁按「成本」就能填。</div>` : ''}
     ${tags ? `<div class="tags">${tags}</div>` : ''}
     ${rs != null || chips ? `<div class="mline">${rs != null ? `<span class="tag ${rs >= 80 ? 'up' : rs <= 20 ? 'down' : ''}">RS ${rs}</span>` : ''}${chips}</div>` : ''}</div>
   ${stockNewsCard(s.code)}

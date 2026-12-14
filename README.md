@@ -59,7 +59,7 @@ python tracker.py           # 啟動，然後打開 http://127.0.0.1:8765
 
 需要的設定（repo 的 Settings）：
 - Secrets and variables → Actions → **Secrets**：`TRACKER_SNAPSHOT_PASSWORD`＝頁面密碼（只有你知道）。沒設的話不會產生頁面。
-- Secrets and variables → Actions → **Secrets**：`TRACKER_HOLDINGS`＝持股，例如 `2330,2317,0050,AAPL:US`。一定要放 Secrets，不要放 Variables：公開 repo 的執行紀錄是公開的，Variables 的值會被印出來，Secrets 會被遮住。
+- Secrets and variables → Actions → **Secrets**：`TRACKER_HOLDINGS`＝持股，例如 `2330,2317,0050,AAPL:US`。代號後面可以加股數和每股均價：`2330:1000:580,0050:2000:150,AAPL:US:10:190`（台股以「股」計，1 張＝1000 股；美股均價用美元；數字不要加逗號）。頁面會算出市值、未實現損益和今日損益。也可以直接在頁面持股區按「成本」填，那只存在那支手機的瀏覽器。一定要放 Secrets，不要放 Variables：公開 repo 的執行紀錄是公開的，Variables 的值會被印出來，Secrets 會被遮住。
 - Pages → Build and deployment → Source 選 **GitHub Actions**。
 - （可選）Secrets：`ALPHAVANTAGE_KEY`＝Alpha Vantage 免費金鑰。不設也可以：美股收盤價預設用 Yahoo 公開的日線資料，不需要金鑰。
 

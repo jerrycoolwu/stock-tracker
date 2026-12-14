@@ -184,6 +184,9 @@ class Skip(Exception):
     pass
 
 
+FX_SYMBOL = "TWD=X"
+
+
 def step_us(con, cfg, log):
     syms = us_codes(cfg)
     if not syms:
@@ -200,6 +203,11 @@ def step_us(con, cfg, log):
         latest.append(rows[-1]["date"])
     # Symbols stay out of the public log; only counts and dates are printed.
     log(f"美股：{ok} 檔有日線，{bad} 檔沒抓到，最新 {max(latest) if latest else '無'}")
+    try:  # 美元兌新台幣，用來把美股損益換成台幣
+        db.save_us(con, FX_SYMBOL, sources.fetch_us_yahoo(FX_SYMBOL))
+        log("匯率：有")
+    except net.FetchError:
+        log("匯率：沒抓到")
     if bad:
         raise net.FetchError(f"{bad} 檔美股沒抓到日線")
 
