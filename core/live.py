@@ -70,7 +70,8 @@ def build(cfg, quotes):
     groups.sort(key=lambda g: -g["avg"])
     idx = {name: {"price": quotes[c]["price"], "pct": round(quotes[c]["pct"], 2)}
            for c, name in (("t00", "加權指數"), ("o00", "櫃買指數")) if c in quotes}
-    stocks = [q for c, q in quotes.items() if c not in ("t00", "o00")]
+    stocks_by_code = {c: q for c, q in quotes.items() if c not in ("t00", "o00")}
+    stocks = list(stocks_by_code.values())
     times = sorted(q["time"] for q in stocks if q.get("time"))
     dates = sorted(q["date"] for q in stocks if q.get("date"))
     # "date" is the trading day of the quotes (MIS 'd'), not the run day: on a market
@@ -79,7 +80,10 @@ def build(cfg, quotes):
             "time": times[-1] if times else "",
             "index": idx, "hold": {c: {k: q[k] for k in ("price", "pct", "high", "low", "volume", "ref", "time")}
                                    for c, q in hold.items()},
-            "hold_missing": len(hold_codes) - len(hold), "groups": groups}
+            "hold_missing": len(hold_codes) - len(hold), "groups": groups,
+            # 每檔一組 [價, 漲跌%, 時間]：給手機上自己加的持股用
+            "q": {c: [round(q["price"], 2), round(q["pct"], 2), q.get("time", "")] for c, q in stocks_by_code.items()
+                  if q.get("price") is not None and q.get("pct") is not None}}
 
 
 def main(out_path):

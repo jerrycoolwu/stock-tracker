@@ -676,7 +676,8 @@ const liveDay = () => LIVE.date || LIVE.at.slice(0, 10);
 // Quote time for labels, with the date in front when it is not today, so an old file is not read as today's.
 const liveWhen = t => (liveDay() !== tpeToday() ? liveDay().slice(5).replace('-', '/') + ' ' : '') + (t || LIVE.time || LIVE.at.slice(11)).slice(0, 5);
 function liveFor(h) {
-  const q = LIVE && LIVE.hold && LIVE.hold[h.code];
+  const a = LIVE && LIVE.q && LIVE.q[h.code];
+  const q = (LIVE && LIVE.hold && LIVE.hold[h.code]) || (a ? {price: a[0], pct: a[1], time: a[2]} : null);
   return q && liveDay() >= (h.price_date || '') ? q : null;
 }
 function pxBox(h) {
@@ -710,7 +711,7 @@ function ghRepo() {
 async function loadLive(quiet) {
   const gh = ghRepo(); if (!gh || !PW) return;
   // 自動輪詢時，持股頁正在填成本就先不重畫，免得打到一半的數字被清掉
-  const paint = () => { if (!(quiet && posEdit && curTab === 'hold' && curStock == null && curTheme == null)) render(); };
+  const paint = () => { if (!(quiet && (posEdit || holdEditOpen) && curTab === 'hold' && curStock == null && curTheme == null)) render(); };
   LIVE_MSG = '讀取中…'; if (!quiet) render();
   const urls = [[`https://api.github.com/repos/${gh[0]}/${gh[1]}/contents/live.json?ref=live&t=${Date.now()}`, {headers: {Accept: 'application/vnd.github.raw+json'}, cache: 'no-store'}],
                 [`https://raw.githubusercontent.com/${gh[0]}/${gh[1]}/live/live.json?t=${Date.now()}`, {cache: 'no-store'}]];
@@ -788,6 +789,94 @@ const sgnW = v => v == null || isNaN(v) ? '–' : (v > 0 ? '+' : v < 0 ? '−' :
 function nowOf(h) {
   if (h.market !== 'US') { const q = liveFor(h); if (q && liveDay() > (h.price_date || '')) return {price: q.price, pct: q.pct}; }
   return {price: h.price, pct: h.pct};
+}
+// ---------- 增減持股：只存在這支手機，不會改到 GitHub 密鑰 ----------
+let holdEditOpen = false, heMsg = '';
+const HE = () => { const o = LS.get('holdEdit', {}) || {}, ok = a => Array.isArray(a) ? a.filter(x => typeof x === 'string' && /^[0-9A-Z]{4,6}$/.test(x)) : [];
+  return {rm: ok(o.rm), add: ok(o.add)}; };
+const HE_PEND = new Set();
+function applyHoldEdit() {
+  const base = D.holdingsBase || [], e = HE(), rm = new Set(e.rm), have = new Set(base.map(h => h.code));
+  const out = base.filter(h => !rm.has(h.code));
+  e.add.filter(c => !have.has(c) && !rm.has(c)).forEach(c => out.push(localHolding(c)));
+  D.holdings = out;
+}
+function localHolding(code) {
+  const r = BY[code] || [code, code, '', null, null];
+  const h = {code, name: r[1] || code, market: 'TW', price: r[3], pct: r[4], price_date: D.quote_date,
+             bh: [], inst: [], inst_sum: {}, px: [], signals: [], local: true};
+  const s = CACHE[code];
+  if (s && !s.error) fillFromPack(h, s); else heLoad(code);
+  return h;
+}
+function fillFromPack(h, s) {
+  const c = s.c || [], d = s.dates || [];
+  const px = d.map((dt, i) => ({date: dt, close: c[i], pct: i && c[i] != null && c[i - 1] ? (c[i] / c[i - 1] - 1) * 100 : null})).filter(x => x.close != null);
+  h.px = px.slice(-60);
+  h.bh = (s.w || []).slice(-12).map(x => ({date: x[0], big_pct: x[1], whale_pct: x[2], retail_pct: x[3]}));
+  const fd = s.fdates || [], f = s.f || [], t = s.t || [], dl = s.d || [];
+  h.inst = fd.map((dt, i) => ({date: dt, foreign: f[i], trust: t[i], dealer: dl[i], total: (f[i] || 0) + (t[i] || 0) + (dl[i] || 0)}))
+    .filter(x => x.foreign != null).slice(-20);
+  const F = h.inst.map(x => x.foreign), T = h.inst.map(x => x.trust);
+  h.inst_sum = h.inst.length ? {foreign_today: F[F.length - 1], trust_today: T[T.length - 1], foreign_5d: sum(F.slice(-5)), trust_5d: sum(T.slice(-5)),
+    foreign_streak: streakOf(F), trust_streak: streakOf(T)} : {};
+}
+async function heLoad(code) {
+  if (HE_PEND.has(code)) return;
+  HE_PEND.add(code);
+  try {
+    const res = await fetch('s/' + code + '.json', {cache: 'no-cache'});
+    if (!res.ok) throw new Error(String(res.status));
+    const box = await res.json();
+    CACHE[code] = box.data || await openBox(box, PW);
+  } catch (e) { return; }
+  const h = (D.holdings || []).find(x => x.code === code && x.local);
+  if (h && CACHE[code] && !CACHE[code].error) {
+    fillFromPack(h, CACHE[code]);
+    if (curTab === 'hold' && curStock == null && curTheme == null && !(holdEditOpen && document.activeElement && document.activeElement.id === 'heQ')) render();
+  }
+}
+function heSave(e) { LS.set('holdEdit', e); applyHoldEdit(); }
+function heRemove(code) {
+  const e = HE(), base = new Set((D.holdingsBase || []).map(h => h.code));
+  e.add = e.add.filter(c => c !== code);
+  if (base.has(code) && !e.rm.includes(code)) e.rm.push(code);
+  heMsg = ''; heSave(e); render();
+}
+function heRestore(code) { const e = HE(); e.rm = e.rm.filter(c => c !== code); heMsg = ''; heSave(e); render(); }
+function heAdd(raw) {
+  const q = String(raw || '').trim().toUpperCase();
+  const code = BY[q] ? q : ((D.stocks || []).find(r => r[1] === String(raw).trim()) || [])[0];
+  if (!code) { heMsg = /^[A-Z.]+$/.test(q) ? '美股要寫進 GitHub 密鑰 TRACKER_HOLDINGS（例如 AAPL:US）才有價格。' : `找不到「${q}」這檔台股，可以輸入代號或完整名稱。`; render(); return; }
+  const e = HE();
+  if (D.holdings.some(h => h.code === code)) { heMsg = `${BY[code][1]} 已經在持股裡。`; render(); return; }
+  e.rm = e.rm.filter(c => c !== code);
+  if (!(D.holdingsBase || []).some(h => h.code === code) && !e.add.includes(code)) e.add.push(code);
+  heMsg = `已加入 ${BY[code][1]}。`; heSave(e); render();
+}
+function heReset() { LS.set('holdEdit', {rm: [], add: []}); heMsg = '已恢復成雲端的持股清單。'; applyHoldEdit(); render(); }
+function heSuggest(v) {
+  const box = document.getElementById('heSug'); if (!box) return;
+  const q = String(v || '').trim(), Q = q.toUpperCase();
+  if (!q) { box.innerHTML = ''; return; }
+  const held = new Set(D.holdings.map(h => h.code));
+  const hits = (D.stocks || []).filter(r => !held.has(r[0]) && (r[0].startsWith(Q) || String(r[1]).includes(q))).slice(0, 6);
+  box.innerHTML = hits.map(r => `<span class="tag tap" onclick="heAdd('${esc(r[0])}')">＋ ${esc(r[1])} ${esc(r[0])}</span>`).join('') || '<span class="muted small">沒有符合的台股</span>';
+}
+function holdEditor() {
+  const e = HE(), base = D.holdingsBase || [], rmRows = base.filter(h => e.rm.includes(h.code));
+  const row = (h, btn) => `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><div><span class="name" style="font-size:15px">${esc(h.name)}</span><span class="code">${esc(h.code)}</span>${h.local ? ' <span class="tag" style="font-size:11px">手機加的</span>' : ''}</div>${btn}</div>`;
+  const cur = D.holdings.map(h => row(h, `<button class="ghost" onclick="heRemove('${esc(h.code)}')">移除</button>`)).join('');
+  const gone = rmRows.map(h => row(h, `<button class="ghost" onclick="heRestore('${esc(h.code)}')">加回</button>`)).join('');
+  return `<div class="card"><div class="row"><b>增減持股</b><span class="muted small">只存在這支手機</span></div>
+    <input id="heQ" class="search" style="margin-top:8px" placeholder="輸入代號或名稱，例如 2330、台積電" autocomplete="off" oninput="heSuggest(this.value)" onkeydown="if(event.key==='Enter')heAdd(this.value)">
+    <div id="heSug" style="margin-top:6px"></div>
+    ${heMsg ? `<div class="small" style="margin:6px 0">${esc(heMsg)}</div>` : ''}
+    ${cur || '<div class="muted small" style="margin-top:8px">目前沒有持股。</div>'}
+    ${gone ? `<div class="muted small" style="margin-top:10px">已移除（雲端清單裡有）</div>${gone}` : ''}
+    <div class="row" style="margin-top:10px;gap:8px">${e.rm.length || e.add.length ? '<button class="ghost" onclick="heReset()">恢復雲端清單</button>' : '<span></span>'}<button class="star on" style="padding:8px 16px" onclick="holdEditOpen=false;heMsg=\'\';render()">完成</button></div>
+    <div class="hint" style="text-align:left">這裡的增減只存在這支手機的瀏覽器，換手機或清除瀏覽資料就會回到雲端清單。要讓每台裝置都一樣，請改 GitHub 密鑰 TRACKER_HOLDINGS。
+    手機加的股票有收盤價、法人和大戶；盤中即時價要那檔在族群清單裡才有，K 線提醒和籌碼訊號只算雲端清單的持股。成本可以按「成本」填。</div></div>`;
 }
 function posOf(h) {
   const o = LS.get('pos', {})[h.code] || {}, shares = o.shares ?? h.shares, cost = o.cost ?? h.cost;
@@ -935,7 +1024,7 @@ function perfCard() {
 function heroData() {
   const tw = D.holdings.filter(h => h.market !== 'US');
   const live = LIVE && LIVE.hold && liveDay() > (D.quote_date || '');
-  const pick = h => { if (h.market === 'US') return h.pct; const q = live && LIVE.hold[h.code]; return q ? q.pct : h.pct; };
+  const pick = h => { if (h.market === 'US') return h.pct; const q = live && liveFor(h); return q ? q.pct : h.pct; };
   const ps = tw.map(pick).filter(v => v != null);
   return {live, pick, avg: ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : null,
           up: ps.filter(v => v > 0).length, down: ps.filter(v => v < 0).length,
@@ -943,7 +1032,7 @@ function heroData() {
           label: live ? '盤中 ' + liveWhen() : (D.quote_date || '').slice(5).replace('-', '/') + ' 收盤'};
 }
 function heroCard() {
-  if (!D.holdings.length) return '<div class="card muted small">還沒有持股清單（GitHub 密鑰 TRACKER_HOLDINGS）。</div>';
+  if (!D.holdings.length) return '<div class="card muted small">還沒有持股。按下方「持股」旁的「增減」可以在這支手機加入，或寫進 GitHub 密鑰 TRACKER_HOLDINGS 讓每台裝置都看到。</div>';
   const H = heroData();
   const tiles = D.holdings.map(h => { const v = H.pick(h); return `<div class="tile ${h.market === 'US' ? '' : 'tap'}" style="background:${heatColor(v, 5)}" ${h.market === 'US' ? '' : `onclick="openStock('${h.code}')"`}>${esc(h.name)}<b>${v == null ? '–' : sgn(v, 1) + '%'}</b></div>`; }).join('');
   const L = LIVE && LIVE.index && Object.keys(LIVE.index).length && liveDay() >= (D.quote_date || '') ? LIVE.index : null;
@@ -969,7 +1058,7 @@ function heroCard() {
 }
 function holdRow(h) {
   const H = heroData(), us = h.market === 'US';
-  const q = !us && H.live ? LIVE.hold[h.code] : null;
+  const q = !us && H.live ? liveFor(h) : null;
   const price = q ? q.price : h.price, pct = q ? q.pct : h.pct;
   const w = us ? [] : watchOf(h.code), first = w[0];
   const note = us ? `<span class="muted">美股・${esc(h.price_date || '沒抓到價格')}</span>`
@@ -988,9 +1077,9 @@ function holdView() {
   const w = watch().filter(c => !held.has(c)), hs = sortedHoldings();
   const list = !D.holdings.length ? '' : holdDetail ? hs.map(holdCard).join('') : `<div class="card">${hs.map(holdRow).join('')}</div>`;
   return todayStrip() + heroCard() + `<div id="ui-ksig">${kSignalCard()}</div>` + (holdDetail ? watchCard() : '') + '<div id="ui-list"></div>'
-    + `<div class="sec"><h2>持股</h2><span><button class="ghost" onclick="posEdit=!posEdit;render()">成本</button> <button class="ghost" onclick="holdDetail=!holdDetail;LS.set('holdDetail',holdDetail);render()">${holdDetail ? '精簡' : '詳細'}</button></span></div>`
+    + `<div class="sec"><h2>持股</h2><span><button class="ghost" onclick="holdEditOpen=!holdEditOpen;posEdit=false;render()">增減</button> <button class="ghost" onclick="posEdit=!posEdit;holdEditOpen=false;render()">成本</button> <button class="ghost" onclick="holdDetail=!holdDetail;LS.set('holdDetail',holdDetail);render()">${holdDetail ? '精簡' : '詳細'}</button></span></div>`
     + (D.holdings.length > 1 ? `<div style="margin:0 2px 8px">${sortSeg()}</div>` : '')
-    + (posEdit ? posEditor() : '') + list
+    + (holdEditOpen ? holdEditor() : '') + (posEdit ? posEditor() : '') + list
     + eventsCard() + allocCard() + perfCard()
     + (w.length ? `<div class="sec"><h2>自選股</h2></div><div class="card list">${w.map(c => stockRow(c)).join('')}</div>` : '')
     + `<div class="hint">點股票看完整分析。盤中即時與族群細節在「族群」分頁；按「詳細」看大戶與法人。</div>`;
@@ -1488,6 +1577,8 @@ function show(data) {
   D = data;
   if (!window.__ax) { window.__ax = 1; ['pointerdown', 'pointermove', 'click'].forEach(t => document.addEventListener(t, onAx)); }
   (D.stocks || []).forEach(r => BY[r[0]] = r);
+  if (!D.holdingsBase) D.holdingsBase = D.holdings || [];
+  applyHoldEdit();
   $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#sub').textContent = `收盤 ${(D.quote_date || '–').slice(5)}・集保週 ${(D.tdcc_week || '–').slice(5)}・更新 ${String(D.generated || '').slice(5)}`;
   $('#demoNote').classList.toggle('hidden', !D.demo);

@@ -57,6 +57,10 @@ class Build(unittest.TestCase):
         self.assertEqual(d["time"], "13:30:00")
         self.assertEqual(d["hold_missing"], 1)
         self.assertIn("加權指數", d["index"])
+        # every fetched stock (not the index) gets a compact quote for phone-added holdings
+        self.assertIn("0050", d["q"])
+        self.assertNotIn("t00", d["q"])
+        self.assertEqual(len(d["q"]["0050"]), 3)
 
 
 class Fetch(unittest.TestCase):
