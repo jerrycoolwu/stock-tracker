@@ -28,11 +28,23 @@ def ensure(con):
 
 
 def _f(x):
+    t = str(x if x is not None else "").replace(",", "").replace("\xa0", "").strip()
+    neg = t.startswith("(") and t.endswith(")")   # 會計格式的負數 (1.23)
     try:
-        v = float(str(x).replace(",", "").strip())
+        v = float(t[1:-1] if neg else t)
     except (TypeError, ValueError):
         return None
-    return v
+    if v != v or v in (float("inf"), float("-inf")):
+        return None
+    return -v if neg else v
+
+
+def _at(r, i):
+    return r[i] if i is not None and i < len(r) else None
+
+
+def _tpe_today():
+    return dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date()
 
 
 def _fq(x):
@@ -51,10 +63,12 @@ def parse_twse_pe(js):
     if len(ix) < 4:
         return out
     for r in js.get("data") or []:
-        c = str(r[ix["證券代號"]]).strip()
-        pe = _f(r[ix["本益比"]])
-        out[c] = {"pe": pe if pe and pe > 0 else None, "dy": _f(r[ix["殖利率(%)"]]),
-                  "pb": _f(r[ix["股價淨值比"]]), "fq": _fq(r[iq]) if iq is not None else ""}
+        c = str(_at(r, ix["證券代號"]) or "").strip()
+        if not c:
+            continue
+        pe = _f(_at(r, ix["本益比"]))
+        out[c] = {"pe": pe if pe and pe > 0 else None, "dy": _f(_at(r, ix["殖利率(%)"])),
+                  "pb": _f(_at(r, ix["股價淨值比"])), "fq": _fq(_at(r, iq))}
     return out
 
 
@@ -70,29 +84,31 @@ def parse_tpex_pe(js):
         ib = f.index("股價淨值比") if "股價淨值比" in f else None
         iq = f.index("財報年/季") if "財報年/季" in f else None
         for r in t.get("data") or []:
-            c = str(r[ic]).strip()
-            pe = _f(r[ip])
-            out[c] = {"pe": pe if pe and pe > 0 else None, "dy": _f(r[iy]) if iy is not None else None,
-                      "pb": _f(r[ib]) if ib is not None else None, "fq": _fq(r[iq]) if iq is not None else ""}
+            c = str(_at(r, ic) or "").strip()
+            if not c:
+                continue
+            pe = _f(_at(r, ip))
+            out[c] = {"pe": pe if pe and pe > 0 else None, "dy": _f(_at(r, iy)),
+                      "pb": _f(_at(r, ib)), "fq": _fq(_at(r, iq))}
     return out
 
 
 def parse_mops_eps(txt):
     """綜合損益表彙總報表 HTML -> {code: 累計基本每股盈餘}。各業別的表欄位不同，只認公司代號和基本每股盈餘兩欄。"""
     out = {}
-    for t in re.findall(r"<table[^>]*class='hasBorder'[^>]*>(.*?)</table>", txt, re.S):
-        rows = re.findall(r"<tr[^>]*>(.*?)</tr>", t, re.S)
-        if not rows:
-            continue
+    for t in re.findall(r"<table[^>]*class=['\"]?hasBorder['\"]?[^>]*>(.*?)</table>", txt, re.S | re.I):
+        rows = re.findall(r"<tr(?:\s[^>]*)?>(.*?)</tr>", t, re.S | re.I)
+        # <t[hd]> 後面要接空白或 >，不然 <thead> 也會被當成一格
         cells = [[html.unescape(re.sub(r"<[^>]+>", "", c)).replace("\xa0", " ").strip()
-                  for c in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", r, re.S)] for r in rows]
-        head = cells[0]
-        if not head or head[0] != "公司代號":
+                  for c in re.findall(r"<t[hd](?:\s[^>]*)?>(.*?)</t[hd]>", r, re.S | re.I)] for r in rows]
+        hi = next((k for k, r in enumerate(cells) if r and r[0] == "公司代號"), None)
+        if hi is None:
             continue
+        head = cells[hi]
         ie = next((i for i, h in enumerate(head) if h.startswith("基本每股盈餘")), None)
         if ie is None:
             continue
-        for r in cells[1:]:
+        for r in cells[hi + 1:]:
             if len(r) > ie and re.fullmatch(r"\d{4}[0-9A-Z]{0,2}", r[0] or ""):
                 v = _f(r[ie])
                 if v is not None:
@@ -136,7 +152,7 @@ def step_pe(con, cfg, log):
     if not last:
         raise net.FetchError("還沒有行情")
     d = dt.date.fromisoformat(last)
-    got = {}
+    got, ok = {}, 0
     for name, url, parse in (("上市", TWSE_PE.format(d=d.strftime("%Y%m%d")), parse_twse_pe),
                              ("上櫃", TPEX_PE.format(sl=d.strftime("%Y/%m/%d")), parse_tpex_pe)):
         try:
@@ -145,13 +161,18 @@ def step_pe(con, cfg, log):
             log(f"本益比 {name} 失敗：{e}")
             continue
         log(f"本益比 {name}：{len(rows)} 檔")
+        ok += bool(rows)
         got.update(rows)
     if not got:
         raise net.FetchError("本益比兩個市場都沒有資料（可能還沒公布）")
-    con.execute("DELETE FROM pe")
-    con.executemany("INSERT INTO pe VALUES (?,?,?,?,?,?)",
+    # 兩個市場都有才整張換掉；只抓到一邊時保留另一邊的舊資料，不要整個市場消失
+    if ok == 2:
+        con.execute("DELETE FROM pe")
+    con.executemany("INSERT OR REPLACE INTO pe VALUES (?,?,?,?,?,?)",
                     [(last, c, r["pe"], r["dy"], r["pb"], r["fq"]) for c, r in got.items()])
     con.commit()
+    if ok < 2:
+        raise net.FetchError("本益比只抓到一個市場，另一個市場沿用舊資料")
 
 
 def _fetch_season(con, year, season, log):
@@ -163,7 +184,7 @@ def _fetch_season(con, year, season, log):
             log(f"每季 EPS {year}Q{season} {typek} 失敗：{e}")
             continue
         allv.update(parse_mops_eps(txt.decode("utf-8", "replace")))
-    today = dt.date.today().isoformat()
+    today = _tpe_today().isoformat()
     con.executemany("INSERT OR REPLACE INTO eps VALUES (?,?,?,?,?)",
                     [(year, season, c, v, today) for c, v in allv.items()])
     con.commit()
@@ -173,7 +194,7 @@ def _fetch_season(con, year, season, log):
 
 def step_eps(con, cfg, log):
     ensure(con)
-    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date()
+    today = _tpe_today()
     last, prev = seasons_for(today)
     # 最新一季每天補抓一次（晚交的公司會陸續出現）；前一季沒有才抓
     row = con.execute("SELECT count(*), max(fetched) FROM eps WHERE year=? AND season=?", last).fetchone()
@@ -181,6 +202,9 @@ def step_eps(con, cfg, log):
         _fetch_season(con, *last, log)
     if prev and con.execute("SELECT count(*) FROM eps WHERE year=? AND season=?", prev).fetchone()[0] < 500:
         _fetch_season(con, *prev, log)
+    if not con.execute("SELECT count(*) FROM eps WHERE year=? AND season=?", last).fetchone()[0]:
+        # 最新一季抓不到時先不刪舊季，load() 還能退回用前一季
+        raise net.FetchError(f"每季 EPS {last[0]}Q{last[1]} 沒有資料")
     keep = [last] + ([prev] if prev else [])
     con.execute("DELETE FROM eps WHERE (year, season) NOT IN (%s)" % ",".join("(?,?)" for _ in keep),
                 [x for k in keep for x in k])
@@ -194,12 +218,13 @@ def load(con):
     pe_date = con.execute("SELECT max(date) FROM pe").fetchone()[0]
     ss = [tuple(r) for r in con.execute("SELECT DISTINCT year, season FROM eps ORDER BY year DESC, season DESC")]
     q, label = {}, None
-    if ss:
-        y, s = ss[0]
+    for y, s in ss:  # 最新一季算不出單季（例如缺上一季）就退回前一季
         cur = {r[0]: r[1] for r in con.execute("SELECT code, eps FROM eps WHERE year=? AND season=?", (y, s))}
         prv = {}
         if s > 1:
             prv = {r[0]: r[1] for r in con.execute("SELECT code, eps FROM eps WHERE year=? AND season=?", (y, s - 1))}
         q = single_quarter(cur, prv, s)
-        label = f"{y}Q{s}" if q else None
+        if q:
+            label = f"{y}Q{s}"
+            break
     return {"pe": pe, "pe_date": pe_date, "q": q, "q_label": label}

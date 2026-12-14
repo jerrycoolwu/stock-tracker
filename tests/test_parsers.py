@@ -565,3 +565,100 @@ class Fund(unittest.TestCase):
         self.assertEqual(fund.seasons_for(dt.date(2027, 6, 1)), ((116, 1), None))
         self.assertEqual(fund.single_quarter({"2330": 78.75, "1234": 1.0}, {"2330": 49.33}, 3), {"2330": 29.42})
         self.assertEqual(fund.single_quarter({"2330": 20.0}, {}, 1), {"2330": 20.0})
+
+
+class FundEdge(unittest.TestCase):
+    def test_numbers(self):
+        from core import fund
+        self.assertEqual(fund._f("(0.12)"), -0.12)
+        self.assertEqual(fund._f("-1,234.50"), -1234.5)
+        self.assertIsNone(fund._f("\xa0"))
+        self.assertIsNone(fund._f("-"))
+        self.assertIsNone(fund._f("nan"))
+        self.assertIsNone(fund._f(None))
+
+    def test_short_rows(self):
+        from core import fund
+        tw = {"stat": "OK", "fields": ["證券代號", "證券名稱", "收盤價", "殖利率(%)", "股利年度", "本益比", "股價淨值比", "財報年/季"],
+              "data": [["2330", "示範", "1000.00", "1.50", 114, "20.50"], []]}
+        self.assertEqual(fund.parse_twse_pe(tw), {"2330": {"pe": 20.5, "dy": 1.5, "pb": None, "fq": ""}})
+
+    def test_mops_edge(self):
+        from core import fund
+        html_ = ('<table class="hasBorder"><thead><tr><th colspan="3">示範標題</th></tr></thead>'
+                 "<tr><th>公司代號</th><th>公司名稱</th><th>基本每股盈餘（元）</th></tr>"
+                 "<tr><td>2330</td><td>示範</td><td>(1.25)</td></tr>"
+                 "<tr><th>公司代號</th><th>公司名稱</th><th>基本每股盈餘（元）</th></tr>"
+                 "<tr><td>2317</td><td>示範</td><td>&nbsp;</td></tr>"
+                 "<tr><td>1234A</td><td>示範</td><td>1,002.50</td></tr></table>"
+                 "<table class='hasBorder'><tr><th>公司代號</th><th>公司名稱</th><th>基本每股盈餘</th></tr>"
+                 "<tr><td> 2884 </td><td>示範保險</td><td>0.63</td></tr></table>")
+        self.assertEqual(fund.parse_mops_eps(html_), {"2330": -1.25, "1234A": 1002.5, "2884": 0.63})
+
+    def _con(self):
+        import sqlite3
+        from core import fund
+        con = sqlite3.connect(":memory:")
+        con.execute("CREATE TABLE quotes (date TEXT)")
+        con.execute("INSERT INTO quotes VALUES ('2026-12-14')")
+        fund.ensure(con)
+        return con
+
+    def test_step_pe_keeps_other_market(self):
+        from core import fund, net
+        con = self._con()
+        con.execute("INSERT INTO pe VALUES ('2026-12-11','1234',10,1,1,'115Q3')")
+        con.execute("INSERT INTO pe VALUES ('2026-12-11','2317',12,1,1,'115Q3')")
+        tw = {"stat": "OK", "fields": ["證券代號", "證券名稱", "收盤價", "殖利率(%)", "股利年度", "本益比", "股價淨值比", "財報年/季"],
+              "data": [["2330", "示範", "1000.00", "1.50", 114, "20.50", "6.00", "115/3"]]}
+        orig = net.get_json
+        net.get_json = lambda url, **kw: tw if "twse" in url else {"tables": []}
+        try:
+            with self.assertRaises(net.FetchError):
+                fund.step_pe(con, {}, lambda m: None)
+            self.assertEqual({r[0] for r in con.execute("SELECT code FROM pe")}, {"1234", "2317", "2330"})
+            net.get_json = lambda url, **kw: tw if "twse" in url else {"tables": [{
+                "fields": ["股票代號", "公司名稱", "本益比", "殖利率(%)", "股價淨值比", "財報年/季"],
+                "data": [["2317", "示範", "11.00", "1.0", "1.5", "115Q3"]]}]}
+            fund.step_pe(con, {}, lambda m: None)
+            self.assertEqual({r[0] for r in con.execute("SELECT code FROM pe")}, {"2317", "2330"})
+        finally:
+            net.get_json = orig
+
+    def test_eps_q4_and_fallback(self):
+        import datetime as dt
+        from core import fund, net
+        con = self._con()
+        rows = [(115, 2, "2330", 30.0), (115, 3, "2330", 50.0), (115, 4, "2330", 72.0), (115, 4, "1234", 1.0)]
+        con.executemany("INSERT INTO eps VALUES (?,?,?,?,'x')", rows)
+        F = fund.load(con)
+        self.assertEqual((F["q_label"], F["q"]), ("115Q4", {"2330": 22.0}))
+        # 第四季抓不到：不刪前面的季，load 退回第三季
+        con.execute("DELETE FROM eps WHERE season=4")
+        orig_get, orig_today = net.get, fund._tpe_today
+        net.get = lambda *a, **kw: b"<html></html>"
+        fund._tpe_today = lambda: dt.date(2027, 4, 10)
+        try:
+            with self.assertRaises(net.FetchError):
+                fund.step_eps(con, {}, lambda m: None)
+        finally:
+            net.get, fund._tpe_today = orig_get, orig_today
+        F = fund.load(con)
+        self.assertEqual((F["q_label"], F["q"]), ("115Q3", {"2330": 20.0}))
+
+    def test_eps_q1_and_empty(self):
+        from core import fund
+        con = self._con()
+        self.assertEqual(fund.load(con), {"pe": {}, "pe_date": None, "q": {}, "q_label": None})
+        con.execute("INSERT INTO eps VALUES (116,1,'2330',12.5,'x')")
+        self.assertEqual(fund.load(con)["q"], {"2330": 12.5})
+
+    def test_fund_of_uses_pe_date_price(self):
+        from core import market
+        s = {"c": [100.0, 110.0]}
+        M = {"S": {"2330": s}, "E": {}, "dates": ["2026-12-11", "2026-12-14"],
+             "fund": {"pe": {"2330": [20.0, 1.0, 2.0, "115Q3"]}, "pe_date": "2026-12-11",
+                      "q": {"2330": 2.5}, "q_label": "115Q3"}}
+        f = market.fund_of(M, "2330")
+        self.assertEqual(f["ttm"], 5.0)       # 100 / 20，不是最新價 110 / 20
+        self.assertEqual(f["fpe"], 11.0)      # 110 / (2.5 × 4)

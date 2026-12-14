@@ -9,7 +9,7 @@ import json
 import os
 import sys
 
-from . import db, news, snapshot, update
+from . import db, fund, news, snapshot, update
 
 
 def price_check(con, cfg):
@@ -52,12 +52,13 @@ def run(cfg, base):
             print("::warning::無法解開舊的歷史資料（可能換過密碼），從頭開始累積")
     con = db.connect(dbp)
     news.ensure(con)
+    fund.ensure(con)
     result = update.run(con, cfg, log=lambda m: None)  # silent: details may name holdings
     for step, r in result.items():
         print(f"{step}: {'成功' if r == 'ok' else '略過' if r == 'skip' else '失敗'}")
     counts = {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
               for t in ("quotes", "inst", "margin", "sbl", "qfii", "tdcc_sum", "industry", "us_daily",
-                        "news", "mops", "revenue")}
+                        "news", "mops", "revenue", "pe", "eps")}
     counts["days"] = con.execute("SELECT count(DISTINCT date) FROM quotes").fetchone()[0]
     print("資料筆數：", ", ".join(f"{k}={v}" for k, v in counts.items()))
     price_check(con, cfg)

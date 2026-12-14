@@ -186,6 +186,17 @@ def stock_pack(M, code):
             "fund": fund_of(M, code)}
 
 
+def _px_on(M, s, date):
+    """本益比是交易所用「那一天」的收盤價算的；算近四季 EPS 要用同一天的價，不是最新價。"""
+    if not s:
+        return None
+    try:
+        i = M["dates"].index(date) if date else len(M["dates"]) - 1
+    except ValueError:
+        i = len(M["dates"]) - 1
+    return s["c"][i] if i < len(s["c"]) else s["c"][-1]
+
+
 def fund_of(M, code):
     """個股頁用：近四季本益比、殖利率、淨值比、財報季，以及最新單季 EPS 與預估本益比。"""
     F = M.get("fund") or {}
@@ -197,8 +208,9 @@ def fund_of(M, code):
         return None
     out = {"date": F.get("pe_date"), "fq": p[3] if p else None}
     if p:
+        ppx = _px_on(M, s, F.get("pe_date"))
         out.update({"pe": p[0], "dy": p[1], "pb": p[2],
-                    "ttm": round(px / p[0], 2) if px and p[0] else None})
+                    "ttm": round(ppx / p[0], 2) if ppx and p[0] else None})
     if q is not None:
         out.update({"q": q, "q_label": F.get("q_label"),
                     "fpe": round(px / (q * 4), 1) if px and q > 0 else None})
@@ -311,7 +323,7 @@ def pe_screens(M):
         q = Q.get(c)
         fpe = px / (q * 4) if q is not None and q > 0 else None
         if p and p >= 1:
-            ttm = px / p
+            ttm = (_px_on(M, s, F.get("pe_date")) or px) / p
             m = f"本益比 {p:.1f}｜近四季 EPS {ttm:.2f}"
             if P[c][1]:
                 m += f"｜殖利率 {P[c][1]:.1f}%"
@@ -324,7 +336,7 @@ def pe_screens(M):
             if p and fpe <= p * 0.7 and fpe <= 25:
                 grow.append(_row(M, c, f"預估 {fpe:.1f} 倍，比近四季 {p:.1f} 倍低 {(1 - fpe / p) * 100:.0f}%｜{lab} EPS {q:.2f}",
                                  fpe))
-    fq = next((v[3] for v in P.values() if v[3]), "")
+    fq = max((v[3] for v in P.values() if v[3]), default="")
     note = (f"近四季本益比是證交所、櫃買中心公布的（{F.get('pe_date') or '–'}，財報到 {fq or '–'}）。"
             f"預估本益比＝收盤價 ÷（{lab or '最新一季'} 單季 EPS × 4），EPS 來自公開資訊觀測站，單季＝本季累計減上季累計。"
             "虧損、沒有財報或成交值不到 2000 萬的不列。季節性強的公司單季×4 會失真，只當參考。")

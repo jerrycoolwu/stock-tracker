@@ -143,6 +143,50 @@
   .age.ok { color:var(--accent); border-color:#1e3a5f; } .age.old { color:#fbbf24; border-color:#78350f; background:#271a0b; }
   #ui-ksig .hint:not(.open) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #ui-ksig .hint:not(.open)::before { content:'ⓘ '; }
+  /* ---- 手機介面第二輪：分頁籤可橫滑、清單指標分段換行、說明可展開、點擊範圍、個股頁跳轉列與區塊順序 ---- */
+  .chips { top:var(--hdr, calc(52px + env(safe-area-inset-top))); scrollbar-width:none; scroll-behavior:smooth;
+           -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 22px),transparent); mask-image:linear-gradient(90deg,#000 calc(100% - 22px),transparent); }
+  .chips::-webkit-scrollbar, .mline::-webkit-scrollbar, .sjump::-webkit-scrollbar { display:none; }
+  .chips::after, .sjump::after { content:''; flex:none; width:14px; }
+  .chips button { min-height:36px; padding:6px 14px; font-size:13.5px; }
+  .chips button.on { background:#16263a; font-weight:600; }
+  .list .it { padding:10px 18px 10px 0; min-height:44px; align-items:center; }
+  .list .it > div:first-child { min-width:0; flex:1; }
+  .list .it > .px, .list .it > div + div { flex:none; }
+  .list .m { line-height:1.5; margin-top:2px; }
+  .m .mi { display:inline-block; max-width:100%; margin-right:2px; }
+  .m .mi + .mi::before { content:'・'; color:#4b5563; margin-right:2px; }
+  .m .mi:first-child { color:#c3cad5; }
+  .clamp { cursor:pointer; text-align:left !important; }
+  .clamp:not(.open) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .clamp:not(.open)::before { content:'ⓘ '; }
+  .ghost, .star, .refresh, .back { position:relative; min-height:32px; }
+  .ghost { padding:4px 12px; }
+  .ghost::after, .star::after, .refresh::after, .back::after { content:''; position:absolute; inset:-6px -3px; }
+  .seg button { min-height:32px; padding:5px 12px; }
+  .mline .tag.tap, .tags .tag.tap { padding:3px 10px; }
+  .card > .row.tap[data-k] { margin:-12px -14px; padding:12px 14px; min-height:48px; align-items:center; }
+  .card > .row.tap[data-k] + .more { margin-top:4px; }
+  #ui-ksig .hrow > div { display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; }
+  #ui-ksig .hrow .tags { margin-top:0 !important; }
+  #ui-ksig .hrow .tag { margin:1px 4px 1px 0; }
+  .card:has(> table) { overflow-x:auto; }
+  @media (max-width:400px) { td, th { padding:7px 3px; } .card > table { font-size:13px; } }
+  #t-stock { display:flex; flex-direction:column; }
+  #t-stock > * { order:20; min-width:0; }
+  #t-stock > .card:first-child { order:0; }
+  #t-stock > .sjump { order:1; }
+  #t-stock > #kline { order:2; } #t-stock > #kday { order:3; }
+  #t-stock > .card:has(> [data-k="flow"]) { order:4; } #t-stock > .card:has(> [data-k="margin"]) { order:5; }
+  #t-stock > .card:has(> [data-k="big"]) { order:6; } #t-stock > .card:has(> [data-k="val"]) { order:7; }
+  #t-stock > #snews { order:8; } #t-stock > .card:has(> [data-k="daily"]) { order:9; } #t-stock > .card:has(> [data-k="ind"]) { order:10; }
+  #t-stock > .card { scroll-margin-top:calc(var(--hdr, 60px) + 54px); }
+  .sjump { position:sticky; top:var(--hdr, calc(52px + env(safe-area-inset-top))); z-index:4; display:flex; gap:6px; overflow-x:auto; scrollbar-width:none;
+           background:var(--bg); padding:4px 0 8px; margin:-2px 0 2px;
+           -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 22px),transparent); mask-image:linear-gradient(90deg,#000 calc(100% - 22px),transparent); }
+  .list > .muted.small:only-child { padding:14px 0; text-align:center; }
+  .sjump button { flex:none; min-height:36px; padding:6px 13px; border-radius:18px; border:1px solid var(--line); background:var(--panel); color:var(--text); font-size:13.5px; }
+  .sjump button:active { opacity:.65; }
 </style>
 </head>
 <body>
@@ -575,7 +619,7 @@ let curTab = 'hold', curStock = null, range = 120;
 function stockRow(code, metric) {
   const r = BY[code] || [code, code, '', null, null, null];
   return `<div class="it" onclick="openStock('${code}')"><div><span class="name" style="font-size:15px">${esc(r[1])}</span><span class="code">${code}</span>
-    ${metric ? `<div class="m">${esc(metric)}</div>` : ''}</div>
+    ${metric ? `<div class="m">${uiSegs(metric)}</div>` : ''}</div>
     <div class="px"><b style="font-size:15px">${fmt(r[3])}</b><div class="${cls(r[4])} small">${sgn(r[4])}%</div></div></div>`;
 }
 function breadthCard() {
@@ -665,16 +709,18 @@ function ghRepo() {
 }
 async function loadLive(quiet) {
   const gh = ghRepo(); if (!gh || !PW) return;
+  // 自動輪詢時，持股頁正在填成本就先不重畫，免得打到一半的數字被清掉
+  const paint = () => { if (!(quiet && posEdit && curTab === 'hold' && curStock == null && curTheme == null)) render(); };
   LIVE_MSG = '讀取中…'; if (!quiet) render();
   const urls = [[`https://api.github.com/repos/${gh[0]}/${gh[1]}/contents/live.json?ref=live&t=${Date.now()}`, {headers: {Accept: 'application/vnd.github.raw+json'}, cache: 'no-store'}],
                 [`https://raw.githubusercontent.com/${gh[0]}/${gh[1]}/live/live.json?t=${Date.now()}`, {cache: 'no-store'}]];
   for (const [u, o] of urls) {
     try {
       const res = await fetch(u, o); if (!res.ok) continue;
-      LIVE = await openBox(await res.json(), PW); LIVE_MSG = ''; render(); return;
+      LIVE = await openBox(await res.json(), PW); LIVE_MSG = ''; paint(); return;
     } catch (e) { /* try the next source */ }
   }
-  LIVE_MSG = LIVE ? '這次沒讀到新的' : '還沒有即時資料（盤中才會有）'; render();
+  LIVE_MSG = LIVE ? '這次沒讀到新的' : '還沒有即時資料（盤中才會有）'; paint();
 }
 // 盤中（台北週一到週五 09:00–13:55）頁面開著時，每 5 分鐘自動讀一次即時報價；切回這個頁面時也會讀
 function inSession() {
@@ -968,7 +1014,7 @@ function rankView() {
   rankSec = rankSec || S[0].key;
   const sec = S.find(s => s.key === rankSec) || S[0];
   return breadthCard() + `<div class="chips">${S.map(s => `<button class="${s.key === sec.key ? 'on' : ''}" onclick="rankSec='${s.key}';render()">${s.title}</button>`).join('')}</div>
-    <div class="muted small" style="margin:0 2px 8px">${esc(sec.note)}</div>` +
+    <div class="muted small clamp" style="margin:0 2px 8px" onclick="this.classList.toggle('open')">${esc(sec.note)}</div>` +
     sec.lists.map((l, i) => fold('rank:' + sec.key + ':' + i, esc(l.title), l.rows.length + ' 檔',
       `<div class="list">${l.rows.length ? l.rows.map(r => stockRow(r.code, r.m)).join('') : '<div class="muted small">今天沒有符合的股票</div>'}</div>`
       + (sec.key === 'pattern' && l.rows.length ? addAllBtn(l.rows.map(r => r.code)) : ''), i < 2)).join('');
@@ -984,7 +1030,7 @@ function valCard(s) {
 }
 function addAllBtn(codes) {
   const w = watch(), left = codes.filter(c => !w.includes(c));
-  return `<div style="margin-top:8px">${left.length ? `<button class="ghost" onclick="addAllWatch('${left.join(',')}')">☆ 這 ${left.length} 檔加入自選股</button>` : '<span class="muted small">這些都已在自選股（查股票頁）</span>'}</div>`;
+  return `<div style="margin-top:8px">${left.length ? `<button class="ghost" onclick="addAllWatch('${left.join(',')}')">☆ 這 ${left.length} 檔加入自選股</button>` : '<span class="muted small">這些都已加入自選股，在「查股票」頁可以看到</span>'}</div>`;
 }
 function addAllWatch(s) {
   const add = s.split(',').filter(c => /^[0-9A-Z]{4,6}$/.test(c)), w = watch();
@@ -1178,7 +1224,7 @@ function newsView() {
 function stockNewsCard(code) {
   const N = NW(), rv = (N.revenue || {})[code], mo = (N.mops || {})[code] || [], ns = (N.stocks || {})[code] || [];
   if (!rv && !mo.length && !ns.length) return '';
-  return `<div class="card">${rv ? `<div class="chart-t"><b>月營收（${rv[0]}）</b>${rv[5] ? '<span class="tag up">創新高</span>' : ''}</div>
+  return `<div class="card" id="snews">${rv ? `<div class="chart-t"><b>月營收（${rv[0]}）</b>${rv[5] ? '<span class="tag up">創新高</span>' : ''}</div>
       <div class="kv"><div><small>營收</small>${fmt(rv[1], 1)} 億</div><div><small>月增</small><span class="${cls(rv[2])}">${sgn(rv[2], 1)}%</span></div><div><small>年增</small><span class="${cls(rv[3])}">${sgn(rv[3], 1)}%</span></div><div><small>累計年增</small><span class="${cls(rv[4])}">${sgn(rv[4], 1)}%</span></div></div>` : ''}
     ${mo.length ? `<div class="chart-t"><b>重大訊息</b></div><div class="list">${mopsRows(mo.map(m => [m[0], m[1], code, '', m[2]]))}</div>` : ''}
     ${ns.length ? `<div class="chart-t"><b>相關新聞</b></div>${ns.map(it => newsItem(it, false)).join('')}` : ''}</div>`;
@@ -1248,6 +1294,7 @@ function axK(map, X, n) {
 function onAx(e) {
   const el = e.target.closest && e.target.closest('svg.ax'); if (!el || !curStock) return;
   if (e.type === 'pointermove' && !e.buttons && e.pointerType !== 'mouse') return;
+  if (e.type === 'pointerdown' && e.pointerType && e.pointerType !== 'mouse') return;   // 手指按下可能只是要捲動，等 click 或拖曳再選日期
   const s = CACHE[curStock]; if (!s || s.error) return;
   const [kind, from, n, map] = el.dataset.ax.split(','), r = el.getBoundingClientRect();
   const k = axK(map, (e.clientX - r.left) / r.width * W, +n);
@@ -1356,8 +1403,8 @@ function stockView(s) {
     ${rangeBar(s, live ? q.price : cl)}
     ${exTag}${tags ? `<div class="tags">${tags}</div>` : ''}
     ${rs != null || chips ? `<div class="mline">${rs != null ? `<span class="tag ${rs >= 80 ? 'up' : rs <= 20 ? 'down' : ''}">RS ${rs}</span>` : ''}${chips}</div>` : ''}</div>
-  ${stockNewsCard(s.code)}
-  <div class="card"><div class="chart-t"><b>K 線</b><span class="seg">${[60, 120].map(r => `<button class="${range === r ? 'on' : ''}" onclick="range=${r};render()">${r} 日</button>`).join('')}</span><button class="ghost" onclick="showPat=!showPat;LS.set('showPat',showPat);render()">${showPat === false ? '顯示型態' : '隱藏型態'}</button><button class="ghost" onclick="showLv=!showLv;LS.set('showLv',showLv);render()">${showLv === false ? '顯示價位' : '隱藏價位'}</button></div>
+  ${stockJump(s)}${stockNewsCard(s.code)}
+  <div class="card" id="kline"><div class="chart-t"><b>K 線</b><span class="seg">${[60, 120].map(r => `<button class="${range === r ? 'on' : ''}" onclick="range=${r};render()">${r} 日</button>`).join('')}</span><button class="ghost" onclick="showPat=!showPat;LS.set('showPat',showPat);render()">${showPat === false ? '顯示型態' : '隱藏型態'}</button><button class="ghost" onclick="showLv=!showLv;LS.set('showLv',showLv);render()">${showLv === false ? '顯示價位' : '隱藏價位'}</button></div>
     ${candleChart(s, from, P && !P.us ? P.cost : null)}
     ${showPat === false ? '' : patChips(s)}
     ${showLv === false ? '' : levelBox(s)}
@@ -1392,7 +1439,7 @@ function toggleWatch(code) {
 }
 const CACHE = {};
 async function openStock(code, push = true) {
-  curStock = code;
+  curStock = code; if (PICK) PICK.float = false;   // 重新進來不要自己跳出底部的當日數值框
   if (push) history.pushState({stock: code}, '', '#' + code);
   const r = LS.get('recent', []).filter(c => c !== code); r.unshift(code); LS.set('recent', r.slice(0, 12));
   render(); window.scrollTo(0, 0);
@@ -1448,26 +1495,37 @@ function show(data) {
     curTab = b.dataset.t; if (curStock || curTheme) { curStock = null; curTheme = null; history.pushState({}, '', '#'); } render(); window.scrollTo(0, 0);
   });
   $('#backBtn').onclick = () => history.back();
-  window.onpopstate = e => { const st = e.state || {}; if (st.stock) openStock(st.stock, false); else if (st.theme) openTheme(st.theme, false); else closeStock(); };
+  window.onpopstate = e => { const st = e.state || {}; if (st.stock) openStock(st.stock, false); else if (st.theme) openTheme(st.theme, false); else if (!openHash()) closeStock(); };
   $('#refreshBtn').onclick = refreshAll;
   render();
   loadLive(true);
   startLivePoll();
-  const h = location.hash.slice(1); if (/^\d{4}[0-9A-Z]{0,2}$/.test(h)) openStock(h, false); else if (h.startsWith('t:')) openTheme(decodeURIComponent(h.slice(2)), false);
+  // 從 #2330、#t:族群 連結直接進來：底下補一筆首頁紀錄，按返回才會回到首頁而不是離開網頁
+  const st0 = history.state || {}, h0 = location.hash;
+  if (openHash() && !st0.stock && !st0.theme) { history.replaceState({}, '', location.pathname + location.search); history.pushState(curStock ? {stock: curStock} : {theme: curTheme}, '', h0); }
+}
+function openHash() {
+  const h = location.hash.slice(1);
+  if (/^\d{4}[0-9A-Z]{0,2}$/.test(h)) { openStock(h, false); return true; }
+  if (h.startsWith('t:')) { let n; try { n = decodeURIComponent(h.slice(2)); } catch { return false; } if (n) { openTheme(n, false); return true; } }
+  return false;
 }
 
 async function tryUnlock(pw, remember) {
   $('#err').textContent = '解鎖中…';
+  let data;
   try {
-    const data = await openBox(PAYLOAD.locked, pw);
-    PW = pw;
-    if (remember) localStorage.setItem('snapPw', pw);
-    show(data);
+    data = await openBox(PAYLOAD.locked, pw);
   } catch (e) {
     localStorage.removeItem('snapPw');
     $('#err').textContent = !(window.crypto && crypto.subtle) ? '這個瀏覽器不支援解鎖（需要 https 網址）'
       : typeof DecompressionStream === 'undefined' ? '這個瀏覽器太舊，請更新（iOS 16.4 以上）' : '密碼不對';
+    return;
   }
+  // 解開之後畫面出錯不是密碼的問題，不要清掉記住的密碼
+  PW = pw;
+  if (remember) localStorage.setItem('snapPw', pw);
+  show(data);
 }
 
 // ---- 手機介面補強：持股頁「今天重點」、個股／族群頁標題列價格、資料新舊提示 ----
@@ -1499,7 +1557,7 @@ function uiPx(code) {   // 標題列用的最新價：個股資料讀到了就�
   const s = CACHE[code], hold = D.holdings.find(h => h.code === code), r = BY[code];
   if (s && !s.error && s.c && s.c.length) {
     const [cl, ci] = lastNum(s.c), prev = ci > 0 ? s.c[ci - 1] : null;
-    const q = hold ? liveFor(hold) : null, live = q && LIVE.at.slice(0, 10) > (s.dates[ci] || '');
+    const q = hold ? liveFor(hold) : null, live = q && liveDay() > (s.dates[ci] || '');
     return live ? {price: q.price, pct: q.pct} : {price: cl, pct: prev ? (cl - prev) / prev * 100 : null};
   }
   return r ? {price: r[3], pct: r[4]} : null;
@@ -1523,7 +1581,7 @@ function uiAge() {   // 標題列下方：盤後資料是不是最新的
   const back = d => new Date(Date.parse(d + 'T00:00:00Z') - 864e5).toISOString().slice(0, 10);
   let exp = today; if (!wd(exp) || now.getUTCHours() < 18) { exp = back(exp); while (!wd(exp)) exp = back(exp); }
   let lag = 0; for (let d = exp, i = 0; d > q && i < 60; d = back(d), i++) if (wd(d)) lag++;
-  const live = LIVE && LIVE.at && LIVE.at.slice(0, 10) === today ? `<span class="age ok">即時 ${esc((LIVE.time || LIVE.at.slice(11)).slice(0, 5))}</span>` : '';
+  const live = LIVE && LIVE.at && liveDay() === today ? `<span class="age ok">即時 ${esc((LIVE.time || LIVE.at.slice(11)).slice(0, 5))}</span>` : '';
   el.innerHTML = live || (lag === 0 ? '<span class="age ok">已是最新</span>'
     : lag === 1 && exp === today ? '<span class="age">今天收盤還沒更新</span>'
     : `<span class="age old">收盤資料是 ${lag} 個平日前</span>`);
@@ -1534,6 +1592,40 @@ function uiAfterRender() {
 }
 const renderCore = render;
 render = function () { renderCore(); if (D) uiAfterRender(); };
+
+// ---- 手機介面第二輪：清單指標分段、個股頁跳轉列、分頁籤捲到選中的、長說明收成一行 ----
+function uiSegs(m) {   // 「｜」或「・」分隔的指標拆成一段一段，換行時整段一起換
+  return String(m).split(/[｜・]/).map(x => x.trim()).filter(Boolean).map(x => `<span class="mi">${esc(x)}</span>`).join('');
+}
+function stockJump(s) {
+  const N = NW(), has = !!((N.revenue || {})[s.code] || ((N.mops || {})[s.code] || []).length || ((N.stocks || {})[s.code] || []).length);
+  const it = [['K 線', "uiJump('kline')"], ['當日', "uiJump('kday')"], ['法人', "uiStockFold('flow')"], ['融資', "uiStockFold('margin')"], ['大戶', "uiStockFold('big')"]];
+  if (s.fund) it.push(['本益比', "uiStockFold('val')"]);
+  if (has) it.push(['營收新聞', "uiJump('snews')"]);
+  it.push(['明細', "uiStockFold('daily')"], ['指標', "uiStockFold('ind')"]);
+  return `<div class="sjump" aria-label="跳到">${it.map(([l, go]) => `<button onclick="${go}">${l}</button>`).join('')}</div>`;
+}
+function uiStockFold(k) {
+  const r = document.querySelector(`#t-stock [data-k="${k}"]`); if (!r) return;
+  if (!r.parentNode.classList.contains('open')) toggleFold(r);
+  r.parentNode.scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+function uiPolish() {
+  const de = document.documentElement, hd = document.querySelector('header');
+  if (de && de.style && hd && hd.offsetHeight) de.style.setProperty('--hdr', hd.offsetHeight + 'px');
+  if (!window.__uiRz && window.addEventListener) { window.__uiRz = 1; window.addEventListener('resize', () => { if (hd && hd.offsetHeight) de.style.setProperty('--hdr', hd.offsetHeight + 'px'); }); }
+  document.querySelectorAll('.chips').forEach(c => {   // 重畫後分頁籤會跳回最左，把選中的捲回看得到的位置
+    const b = c.querySelector('button.on'); if (!b || !c.getBoundingClientRect) return;
+    const cr = c.getBoundingClientRect(), br = b.getBoundingClientRect();
+    if (br.left < cr.left || br.right > cr.right - 22) { c.style.scrollBehavior = 'auto'; c.scrollLeft += br.left - cr.left - (cr.width - br.width) / 2; c.style.scrollBehavior = ''; }
+  });
+  document.querySelectorAll('main .hint, #kline > .muted.small:last-child').forEach(h => {   // 長說明先收成一行，點一下展開
+    if (h.classList.contains('clamp') || (h.textContent || '').length < 40 || h.closest('#ui-ksig')) return;
+    h.classList.add('clamp'); h.onclick = () => h.classList.toggle('open');
+  });
+}
+const renderUi1 = render;
+render = function () { renderUi1(); if (D) uiPolish(); };
 
 if (!PAYLOAD) {
   document.body.innerHTML = '<p style="padding:20px">這是範本檔，請用 <code>python tracker.py snapshot</code> 產生。</p>';
