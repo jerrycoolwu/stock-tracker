@@ -109,6 +109,15 @@ def show_swagger(name, url):
                 print("PATH", path, short(op.get("summary") or op.get("description"), 120))
 
 
+if os.environ.get("PROBE_SET") == "us":
+    show("cboe_hist", "https://cdn.cboe.com/api/global/delayed_quotes/charts/historical/SPY.json")
+    show("cboe_quote", "https://cdn.cboe.com/api/global/delayed_quotes/quotes/AAPL.json")
+    show("yahoo_chart", "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?range=1mo&interval=1d")
+    show("nasdaq_hist", "https://api.nasdaq.com/api/quote/AAPL/historical?assetclass=stocks&limit=5")
+    show("twse_today", f"https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={D}&type=ALLBUT0999&response=json")
+    show("tpex_today", f"https://www.tpex.org.tw/www/zh-tw/afterTrading/otc?date={SL}&type=EW&response=json")
+    sys.exit(0)
+
 if os.environ.get("PROBE_SET") == "news2":
     show_swagger("tpex_swagger", "https://www.tpex.org.tw/openapi/swagger.json")
     show_swagger("twse_swagger", "https://openapi.twse.com.tw/v1/swagger.json")
