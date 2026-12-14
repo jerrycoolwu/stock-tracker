@@ -592,8 +592,8 @@ class FundEdge(unittest.TestCase):
                  "<tr><td>2317</td><td>示範</td><td>&nbsp;</td></tr>"
                  "<tr><td>1234A</td><td>示範</td><td>1,002.50</td></tr></table>"
                  "<table class='hasBorder'><tr><th>公司代號</th><th>公司名稱</th><th>基本每股盈餘</th></tr>"
-                 "<tr><td> 2884 </td><td>示範保險</td><td>0.63</td></tr></table>")
-        self.assertEqual(fund.parse_mops_eps(html_), {"2330": -1.25, "1234A": 1002.5, "2884": 0.63})
+                 "<tr><td> 2317 </td><td>示範保險</td><td>0.63</td></tr></table>")
+        self.assertEqual(fund.parse_mops_eps(html_), {"2330": -1.25, "1234A": 1002.5, "2317": 0.63})
 
     def _con(self):
         import sqlite3
