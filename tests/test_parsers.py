@@ -366,3 +366,18 @@ class EtfRefetch(unittest.TestCase):
         db.mark_day(con, "quotes", today.isoformat(), "tse", "ok")
         update.refetch_for_etfs(con, "quotes", "quotes", 90, msgs.append)
         self.assertEqual(db.day_status(con, "quotes", today.isoformat(), "tse"), "ok")
+
+
+class Watch(unittest.TestCase):
+    def test_items(self):
+        from core import watch
+        n = 30
+        c = [10.0] * (n - 1) + [9.0]
+        s = {"c": c, "pct": [0.0] * (n - 1) + [-10.0], "v": [100] * (n - 1) + [1000],
+             "f": [None, -1, -2, -3], "t": [1, 1, 0, 1], "mf": [1000, 1000, 1000, 1000, 1000, 1200],
+             "sb": [None] * 6}
+        M = {"S": {"1234": s}, "E": {}, "weeks": {"1234": [["a", 30.0], ["b", 29.5]]}, "dates": ["d"] * n}
+        texts = [t[1] for t in watch.items_for(M, "1234", [["2026-12-14", "", "公告"]], ["2026-11", 1, 0, -30, 0, False], "2026-12-12")]
+        for want in ("跌破 20 日均線", "大跌 10.0%", "外資連賣 3 天", "融資 5 天增加 20%", "大戶上週減少 0.50%", "重大訊息：公告", "年減 30%", "20 日均量的 10.0 倍"):
+            self.assertTrue(any(want in t for t in texts), want)
+        self.assertEqual(watch.items_for(M, "9999"), [("warn", "沒有這檔的行情資料")])

@@ -22,7 +22,7 @@ import shutil
 import subprocess
 import zlib
 
-from . import rotation, analytics, market, news, update
+from . import rotation, analytics, market, news, update, watch
 
 ROUNDS = 200_000
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "snapshot.html")
@@ -167,6 +167,10 @@ def write_site(con, cfg, out_dir, password, demo=False, log=print):
                 data["screens"].append(scr)
         except Exception as e:  # noqa: BLE001 - news is optional; never block the page
             log(f"新聞整理失敗：{e}")
+        try:
+            data["watch"] = watch.build(M, cfg["holdings"], data.get("news"))
+        except Exception as e:  # noqa: BLE001 - never block the page
+            log(f"持股重點整理失敗：{e}")
         for code in list(M["S"]) + list(M.get("E", {})):
             raw = _dumps(market.stock_pack(M, code)).encode()
             box = seal(raw, k, salt) if k is not None else {"data": json.loads(raw)}

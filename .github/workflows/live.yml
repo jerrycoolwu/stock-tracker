@@ -1,0 +1,39 @@
+name: live
+# 盤中即時：週一到週五 台北 09:00–13:45 約每 15 分鐘抓一次持股與族群的即時價。
+# 時間是 UTC（01–05 點 = 台北 09–13 點）。GitHub 排程忙的時候可能延後幾分鐘。
+# 也可以在 Actions → live → Run workflow 手動立刻跑一次。
+on:
+  schedule:
+    - cron: "*/15 1-5 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: live
+  cancel-in-progress: true
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 抓即時報價（加密）
+        env:
+          TRACKER_SNAPSHOT_PASSWORD: ${{ secrets.TRACKER_SNAPSHOT_PASSWORD }}
+          TRACKER_HOLDINGS: ${{ secrets.TRACKER_HOLDINGS }}
+        run: python -m core.live out/live.json
+      - name: 放到 live 分支（每次覆蓋成一個 commit）
+        run: |
+          cd out
+          git init -q -b live
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add live.json
+          git commit -q -m "live $(date -u +%FT%H:%MZ)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" live

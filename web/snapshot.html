@@ -40,6 +40,10 @@
   .tags { margin-top:8px; }
   .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; margin:2px 4px 2px 0; border:1px solid var(--line); }
   .tag.up { border-color:#7f1d1d; background:#2a1414; } .tag.down { border-color:#14532d; background:#0f2318; }
+  .tag.warn { border-color:#78350f; background:#271a0b; color:#fbbf24; } .tag.info { border-color:#1e3a5f; background:#0e1a2a; }
+  .refresh { margin-left:auto; background:none; border:1px solid var(--line); color:var(--text); border-radius:16px; padding:3px 12px; font-size:13px; }
+  .wl { padding:7px 0; border-top:1px solid var(--line); } .wl:first-of-type { border-top:0; }
+  .live-px { font-size:11px; color:var(--accent); }
   .more { display:none; margin-top:10px; } .card.open .more { display:block; }
   .chart-t { color:var(--muted); font-size:12px; margin:12px 0 2px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
   .chart-t b { color:var(--text); font-weight:600; font-size:13px; }
@@ -95,7 +99,7 @@
 </div>
 
 <div id="app" class="hidden">
-  <header><h1><button id="backBtn" class="back hidden">‹ 返回</button><span id="title">盤後籌碼</span></h1><div class="sub" id="sub"></div></header>
+  <header><h1><button id="backBtn" class="back hidden">‹ 返回</button><span id="title">盤後籌碼</span><button id="refreshBtn" class="refresh">↻ 刷新</button></h1><div class="sub" id="sub"></div></header>
   <main>
     <div id="demoNote" class="card hidden" style="border-color:#6b4e12;color:#fcd34d;font-size:13px">示範頁面：數字都是隨機產生的，只用來看版面。</div>
     <section id="t-hold"></section>
@@ -348,7 +352,7 @@ function holdCard(h) {
   const st = v => !v ? '' : ` <small class="${cls(v)}" style="display:inline">${v > 0 ? '連買' : '連賣'}${Math.abs(v)}</small>`;
   return `<div class="card held tap" onclick="openStock('${h.code}')">
     <div class="row"><div><span class="name">${esc(h.name)}</span><span class="code">${h.code}</span></div>
-    <div class="px"><b>${fmt(h.price)}</b> <span class="${cls(h.pct)}">${sgn(h.pct)}%</span></div></div>
+    ${pxBox(h)}</div>
     <div class="stats">
       <div><small>400張大戶</small><span>${last ? fmt(last.big_pct) + '%' : '–'}</span> <span class="${cls(d)}" style="font-size:12px">${d == null ? '' : sgn(d)}</span></div>
       <div><small>外資今日</small>${lots(s.foreign_today)}</div>
@@ -357,7 +361,86 @@ function holdCard(h) {
       <div><small>外資 5 日</small>${lots(s.foreign_5d)}${st(s.foreign_streak)}</div>
       <div><small>投信 5 日</small>${lots(s.trust_5d)}${st(s.trust_streak)}</div>
     </div>
-    <div class="tags">${(h.signals || []).map(t => `<span class="tag ${t.tone}">${esc(t.text)}</span>`).join('')}${themeChips(h.code)}</div></div>`;
+    <div class="tags">${watchOf(h.code).slice(0, 3).map(t => `<span class="tag ${t[0]}">${esc(t[1])}</span>`).join('')}${(h.signals || []).filter(t => !(t.text.startsWith('400張大戶') && watchOf(h.code).some(w => w[1].startsWith('400 張大戶')))).map(t => `<span class="tag ${t.tone}">${esc(t.text)}</span>`).join('')}${themeChips(h.code)}</div></div>`;
+}
+let LIVE = null, LIVE_MSG = '';
+const watchOf = c => ((D.watch || {}).items || {})[c] || [];
+const tpeToday = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+function liveFor(h) {
+  const q = LIVE && LIVE.hold && LIVE.hold[h.code];
+  return q && LIVE.at.slice(0, 10) >= (h.price_date || '') ? q : null;
+}
+function pxBox(h) {
+  const q = liveFor(h);
+  if (q && LIVE.at.slice(0, 10) > (h.price_date || '')) {
+    return `<div class="px"><b>${fmt(q.price)}</b> <span class="${cls(q.pct)}">${sgn(q.pct)}%</span><div class="live-px">即時 ${esc(q.time.slice(0, 5))}</div></div>`;
+  }
+  return `<div class="px"><b>${fmt(h.price)}</b> <span class="${cls(h.pct)}">${sgn(h.pct)}%</span></div>`;
+}
+function watchCard() {
+  const W = D.watch; if (!W || !D.holdings.length) return '';
+  const nm = c => esc((D.holdings.find(h => h.code === c) || {}).name || c);
+  const tw = D.holdings.filter(h => h.market !== 'US');
+  const head = W.avg == null ? '' : `<div class="small" style="margin-top:4px">${W.date} 收盤：持股 <span class="up">${W.up} 漲</span>、<span class="down">${W.down} 跌</span>${W.flat ? '、' + W.flat + ' 平' : ''}，平均 <span class="${cls(W.avg)}">${sgn(W.avg)}%</span>。最強 <span class="tag tap" onclick="openStock('${W.best[0]}')">${nm(W.best[0])} ${sgn(W.best[1])}%</span>最弱 <span class="tag tap" onclick="openStock('${W.worst[0]}')">${nm(W.worst[0])} ${sgn(W.worst[1])}%</span></div>`;
+  const us = D.holdings.filter(h => h.market === 'US' && h.pct != null);
+  const usLine = us.length ? `<div class="small muted" style="margin-top:4px">美股（${esc(us[0].price_date)}）：${us.map(h => `${esc(h.name)} <span class="${cls(h.pct)}">${sgn(h.pct)}%</span>`).join('、')}</div>` : '';
+  const rows = tw.map(h => [h, watchOf(h.code)]).filter(r => r[1].length);
+  const bad = r => r[1].filter(t => t[0] === 'down' || t[0] === 'warn').length;
+  rows.sort((a, b) => bad(b) - bad(a));
+  const n = rows.filter(r => bad(r) > 0).length;
+  const list = rows.map(([h, it]) => `<div class="wl tap" onclick="openStock('${h.code}')"><b>${esc(h.name)}</b> <span class="muted small">${h.code}</span><div class="tags">${it.map(t => `<span class="tag ${t[0]}">${esc(t[1])}</span>`).join('')}</div></div>`).join('');
+  const calm = tw.length - rows.length;
+  return `<div class="card"><div class="row"><b>持股重點整理</b><span class="muted small">${n ? n + ' 檔要留意' : '沒有特別警訊'}</span></div>${head}${usLine}
+    ${list ? `<div style="margin-top:8px">${list}</div>` : ''}${calm > 0 ? `<div class="muted small" style="margin-top:6px">其他 ${calm} 檔今天沒有明顯變化。</div>` : ''}
+    <div class="hint" style="margin-top:6px">跌破或站上均線、大漲大跌、量增、法人連買連賣、融資與借券變化、大戶週增減、重大訊息、月營收。只整理變化，不是買賣建議。</div></div>`;
+}
+function liveCard() {
+  const gh = ghRepo(), run = gh ? `https://github.com/${gh[0]}/${gh[1]}/actions/workflows/live.yml` : '';
+  if (!LIVE) return `<div class="card small"><div class="row"><b>盤中即時</b><span class="muted">${esc(LIVE_MSG || '按右上角「刷新」讀取')}</span></div>${run ? `<div class="muted" style="margin-top:4px">盤中約每 15 分鐘自動更新；想馬上更新，到 <a href="${run}" target="_blank" rel="noopener">GitHub 執行頁</a> 按 Run workflow，約 1 分鐘後再按刷新。</div>` : ''}</div>`;
+  const today = LIVE.at.slice(0, 10) === tpeToday();
+  const ix = Object.entries(LIVE.index || {}).map(([k, v]) => `<span>${k} <b>${fmt(v.price)}</b> <span class="${cls(v.pct)}">${sgn(v.pct)}%</span></span>`).join('');
+  const hold = D.holdings.filter(h => LIVE.hold[h.code]).map(h => { const q = LIVE.hold[h.code]; return `<span class="tag tap ${cls(q.pct)}" onclick="openStock('${h.code}')">${esc(h.name)} ${fmt(q.price)} ${sgn(q.pct)}%</span>`; }).join('');
+  const G = LIVE.groups || [], gs = G.slice(0, Math.min(6, Math.max(0, G.length - 3))).map(g => `<div class="row small" style="margin-top:4px"><span class="tap" onclick="openTheme('${esc(g.name)}')"><b>${esc(g.name)}</b> <span class="${cls(g.avg)}">${sgn(g.avg)}%</span> <span class="muted">${g.up}漲${g.down}跌${g.lim ? '・漲停' + g.lim : ''}</span></span><span class="muted">${g.lead.map(l => esc(l[1]) + ' ' + sgn(l[2], 1)).join('、')}</span></div>`).join('');
+  const weak = G.slice(-3).reverse().map(g => `<span class="tag down tap" onclick="openTheme('${esc(g.name)}')">${esc(g.name)} ${sgn(g.avg)}%</span>`).join('');
+  return `<div class="card"><div class="row"><b>盤中即時</b><span class="muted small">${today ? '' : LIVE.at.slice(0, 10) + ' '}${esc((LIVE.time || LIVE.at.slice(11)).slice(0, 5))}${LIVE_MSG ? '・' + esc(LIVE_MSG) : ''}</span></div>
+    ${ix ? `<div class="row small" style="margin-top:6px">${ix}</div>` : ''}
+    ${hold ? `<div style="margin-top:8px"><span class="muted small">持股 </span>${hold}</div>` : ''}
+    ${gs ? `<div style="margin-top:8px"><span class="muted small">最強族群</span>${gs}</div>` : ''}
+    ${weak ? `<div style="margin-top:6px"><span class="muted small">最弱 </span>${weak}</div>` : ''}
+    ${run ? `<div class="muted small" style="margin-top:6px">盤中約每 15 分鐘自動更新；想馬上更新，到 <a href="${run}" target="_blank" rel="noopener">GitHub 執行頁</a> 按 Run workflow，約 1 分鐘後再按刷新。</div>` : ''}</div>`;
+}
+function ghRepo() {
+  const m = location.hostname.match(/^([^.]+)\.github\.io$/), r = location.pathname.split('/')[1];
+  return m && r ? [m[1], r] : null;
+}
+async function loadLive(quiet) {
+  const gh = ghRepo(); if (!gh || !PW) return;
+  LIVE_MSG = '讀取中…'; if (!quiet) render();
+  const urls = [[`https://api.github.com/repos/${gh[0]}/${gh[1]}/contents/live.json?ref=live&t=${Date.now()}`, {headers: {Accept: 'application/vnd.github.raw+json'}, cache: 'no-store'}],
+                [`https://raw.githubusercontent.com/${gh[0]}/${gh[1]}/live/live.json?t=${Date.now()}`, {cache: 'no-store'}]];
+  for (const [u, o] of urls) {
+    try {
+      const res = await fetch(u, o); if (!res.ok) continue;
+      LIVE = await openBox(await res.json(), PW); LIVE_MSG = ''; render(); return;
+    } catch (e) { /* try the next source */ }
+  }
+  LIVE_MSG = LIVE ? '這次沒讀到新的' : '還沒有即時資料（盤中才會有）'; render();
+}
+async function checkNewBuild() {
+  try {
+    const t = await (await fetch(location.pathname + '?t=' + Date.now(), {cache: 'no-store'})).text();
+    const m = t.match(/"salt":\s*"([^"]+)"/);
+    if (m && PAYLOAD.locked && m[1] !== PAYLOAD.locked.salt) {
+      if (localStorage.getItem('snapPw')) { location.reload(); return true; }
+      LIVE_MSG = '有新的盤後資料，重新整理頁面就會看到'; render();
+    }
+  } catch (e) { /* offline */ }
+  return false;
+}
+async function refreshAll() {
+  const b = $('#refreshBtn'); b.disabled = true; b.textContent = '刷新中…';
+  if (!(await checkNewBuild())) await loadLive(false);
+  b.disabled = false; b.textContent = '↻ 刷新';
 }
 function digestCard() {
   const R = D.rotation; if (!R || !R.themes.length) return '';
@@ -378,7 +461,7 @@ function digestCard() {
 function holdView() {
   const held = new Set(D.holdings.map(h => h.code));
   const w = watch().filter(c => !held.has(c));
-  return breadthCard() + digestCard() + `<h2>持股</h2>` + (D.holdings.length ? D.holdings.map(holdCard).join('') : '<div class="card muted small">還沒有持股清單（GitHub 密鑰 TRACKER_HOLDINGS）。</div>')
+  return liveCard() + watchCard() + breadthCard() + digestCard() + `<h2>持股</h2>` + (D.holdings.length ? D.holdings.map(holdCard).join('') : '<div class="card muted small">還沒有持股清單（GitHub 密鑰 TRACKER_HOLDINGS）。</div>')
     + `<h2>自選股（存在這台手機）</h2><div class="card list">` + (w.length ? w.map(c => stockRow(c)).join('') : '<div class="muted small">在個股頁按「☆ 自選」就會出現在這裡。</div>') + '</div>'
     + `<div class="hint">點股票看完整分析。400張大戶＝集保 400 張以上持股比（週資料），法人單位：張。</div>`;
 }
@@ -747,7 +830,9 @@ function show(data) {
   });
   $('#backBtn').onclick = () => history.back();
   window.onpopstate = e => { const st = e.state || {}; if (st.stock) openStock(st.stock, false); else if (st.theme) openTheme(st.theme, false); else closeStock(); };
+  $('#refreshBtn').onclick = refreshAll;
   render();
+  loadLive(true);
   const h = location.hash.slice(1); if (/^\d{4}$/.test(h)) openStock(h, false); else if (h.startsWith('t:')) openTheme(decodeURIComponent(h.slice(2)), false);
 }
 

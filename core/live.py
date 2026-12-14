@@ -1,0 +1,89 @@
+"""盤中即時：持股與各族群成分股的即時價（證交所 MIS，延遲幾秒），
+加密後放到 `live` 分支的 live.json，頁面按「刷新」時讀取。
+
+The repository is public, so this prints counts only, never codes.
+Usage: python -m core.live out/live.json
+"""
+import json
+import os
+import sys
+import time
+
+from . import net, snapshot, sources, update
+
+INDEX_KEYS = {"tse_t00.tw": "加權指數", "otc_o00.tw": "櫃買指數"}
+
+
+def _keys(codes):
+    # MIS needs the market; asking both ways is cheap and the empty one is ignored.
+    out = []
+    for c in codes:
+        out += [f"tse_{c}.tw", f"otc_{c}.tw"]
+    return out
+
+
+def fetch(keys, batch=40):
+    got = {}
+    bad = 0
+    for i in range(0, len(keys), batch):
+        part = "|".join(keys[i:i + batch])
+        try:
+            js = net.get_json(sources.MIS_URL, {"ex_ch": part, "json": "1", "delay": "0",
+                                                "_": str(int(time.time() * 1000))},
+                              referer="https://mis.twse.com.tw/stock/index.jsp")
+        except net.FetchError:
+            bad += 1
+            continue
+        got.update(sources.parse_mis(js))
+    return got, bad
+
+
+def build(cfg, quotes):
+    hold_codes = [h["code"] for h in cfg["holdings"] if h.get("market", "TW") != "US"]
+    hold = {c: quotes[c] for c in hold_codes if c in quotes}
+    groups = []
+    for name, codes in (cfg.get("concept_groups") or {}).items():
+        qs = [quotes[c] for c in codes if c in quotes]
+        if len(qs) < 3:
+            continue
+        qs.sort(key=lambda q: -q["pct"])
+        groups.append({"name": name, "avg": round(sum(q["pct"] for q in qs) / len(qs), 2),
+                       "up": sum(1 for q in qs if q["pct"] > 0), "down": sum(1 for q in qs if q["pct"] < 0),
+                       "n": len(qs),
+                       "lim": sum(1 for q in qs if q["limit_up"] and q["price"] >= q["limit_up"]),
+                       "lead": [[q["code"], q["name"], round(q["pct"], 2)] for q in qs[:3]]})
+    groups.sort(key=lambda g: -g["avg"])
+    idx = {name: {"price": quotes[c]["price"], "pct": round(quotes[c]["pct"], 2)}
+           for c, name in (("t00", "加權指數"), ("o00", "櫃買指數")) if c in quotes}
+    times = sorted(q["time"] for c, q in quotes.items() if q.get("time") and c not in ("t00", "o00"))
+    return {"at": update.now_tpe().strftime("%Y-%m-%d %H:%M"), "time": times[-1] if times else "",
+            "index": idx, "hold": {c: {k: q[k] for k in ("price", "pct", "high", "low", "volume", "ref", "time")}
+                                   for c, q in hold.items()},
+            "hold_missing": len(hold_codes) - len(hold), "groups": groups}
+
+
+def main(out_path):
+    from tracker import load_cfg  # noqa: E402 - same config loading as the daily job
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    cfg = load_cfg(os.path.join(here, "config.json"))
+    pw = os.environ.get("TRACKER_SNAPSHOT_PASSWORD", "")
+    if not pw:
+        print("::error::沒有設定 TRACKER_SNAPSHOT_PASSWORD")
+        return 1
+    codes = sorted({h["code"] for h in cfg["holdings"] if h.get("market", "TW") != "US"}
+                   | {c for cs in (cfg.get("concept_groups") or {}).values() for c in cs})
+    quotes, bad = fetch(list(INDEX_KEYS) + _keys(codes))
+    data = build(cfg, quotes)
+    print(f"即時報價：{len(quotes) - len(data['index'])} 檔，指數 {len(data['index'])} 個，失敗批次 {bad}，族群 {len(data['groups'])} 個，"
+          f"持股缺價 {data['hold_missing']} 檔，資料時間 {data['time']}")
+    if not quotes:
+        print("::error::沒有抓到即時報價")
+        return 1
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(snapshot.encrypt(json.dumps(data, ensure_ascii=False).encode(), pw), f)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "live/live.json"))
