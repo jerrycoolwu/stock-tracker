@@ -92,6 +92,12 @@
   .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
   .seg button { background:none; border:0; color:var(--muted); padding:3px 10px; font-size:12px; }
   .seg button.on { background:var(--line); color:var(--text); }
+  svg.ax { touch-action:pan-y; cursor:crosshair; }
+  .kinfo { position:fixed; left:8px; right:8px; bottom:calc(56px + env(safe-area-inset-bottom)); z-index:6; max-width:664px; margin:auto;
+           background:rgba(23,27,33,.97); border:1px solid #3b5b85; border-radius:12px; padding:8px 10px; box-shadow:0 6px 24px rgba(0,0,0,.5); }
+  .kinfo .kv { grid-template-columns:repeat(4,1fr); gap:4px; margin-top:4px; } .kinfo .kv div { padding:3px 6px; font-size:12px; }
+  .kinfo .x { background:none; border:0; color:var(--muted); font-size:18px; padding:0 4px; }
+  tr.pick td { background:#1e2a3a; }
   .kv { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; font-variant-numeric:tabular-nums; }
   .kv div { background:var(--panel2); border-radius:8px; padding:5px 7px; font-size:13px; }
   .kv small { display:block; color:var(--muted); font-size:11px; }
@@ -272,6 +278,8 @@ function pathOf(data, x, y) {
   data.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); pen = true; });
   return d;
 }
+const axA = ax => ax ? ` class="ax" data-ax="${ax}"` : '';
+const xhL = (ax, H) => ax ? `<line class="xh" x1="-20" x2="-20" y1="0" y2="${H}" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3 2" pointer-events="none"/>` : '';
 function lineChart(series, opt = {}) {
   const H = opt.h || 110, P = 4;
   const all = series.flatMap(s => s.data.filter(v => v != null));
@@ -281,14 +289,14 @@ function lineChart(series, opt = {}) {
   const [y, lo, hi] = scaleY(all.concat(opt.refs || []), H);
   const refs = (opt.refs || []).map(r => `<line x1="0" x2="${W}" y1="${y(r).toFixed(1)}" y2="${y(r).toFixed(1)}" stroke="#262c35" stroke-dasharray="3 3"/>`).join('');
   const paths = series.map(s => `<path d="${pathOf(s.data, x, y)}" fill="none" stroke="${s.color}" stroke-width="${s.w || 1.8}" stroke-linejoin="round"/>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}">${refs}${paths}
+  return `<svg viewBox="0 0 ${W} ${H}"${axA(opt.ax)}>${refs}${paths}${xhL(opt.ax, H)}
     <text x="${W - P}" y="11" text-anchor="end" fill="#8b95a5" font-size="10">${fmt(hi, opt.d ?? 2)}</text>
     <text x="${W - P}" y="${H - 4}" text-anchor="end" fill="#8b95a5" font-size="10">${fmt(lo, opt.d ?? 2)}</text></svg>`;
 }
 function candleChart(s, from, cost) {
   const H = 190, VH = 46, P = 6;
   const idx = [...Array(s.c.length).keys()].slice(from);
-  const n = idx.length, bw = (W - 2 * P) / n;
+  const n = idx.length, bw = (W - 2 * P) / n, ax = `p,${from},${n},c`;
   const x = i => P + bw * (i + .5);
   const ma = [[sma(s.c, 5), '#f59e0b', 'MA5'], [sma(s.c, 20), '#a78bfa', 'MA20'], [sma(s.c, 60), '#60a5fa', 'MA60']];
   const vals = idx.flatMap(i => [s.h[i] ?? s.c[i], s.l[i] ?? s.c[i]]).concat(...ma.map(m => idx.map(i => m[0][i])));
@@ -315,11 +323,11 @@ function candleChart(s, from, cost) {
   });
   const legend = ma.map(m => { const [v] = lastNum(m[0]); return `<span><i style="background:${m[1]}"></i>${m[2]} ${fmt(v)}</span>`; }).join('');
   return `<div class="chart-t">${legend}</div>
-    <svg viewBox="0 0 ${W} ${H}">${g}<text x="${W - P}" y="11" text-anchor="end" fill="#8b95a5" font-size="10">${fmt(hi)}</text>
+    <svg viewBox="0 0 ${W} ${H}"${axA(ax)}>${g}${xhL(ax, H)}<text x="${W - P}" y="11" text-anchor="end" fill="#8b95a5" font-size="10">${fmt(hi)}</text>
     <text x="${W - P}" y="${H - 4}" text-anchor="end" fill="#8b95a5" font-size="10">${fmt(lo)}</text></svg>
-    <div class="chart-t">成交量（張）最大 ${fmt(vmax, 0)}</div><svg viewBox="0 0 ${W} ${VH}">${vb}</svg>`;
+    <div class="chart-t">成交量（張）最大 ${fmt(vmax, 0)}</div><svg viewBox="0 0 ${W} ${VH}"${axA(ax)}>${vb}${xhL(ax, VH)}</svg>`;
 }
-function barsChart(series, colors, H = 110) {
+function barsChart(series, colors, H = 110, ax = '') {
   const n = series[0].length; if (!n || series.every(s => s.every(v => v == null))) return '<div class="hint">還沒有資料</div>';
   const mid = H / 2, bw = (W - 8) / n;
   const mx = Math.max(1, ...[...Array(n).keys()].map(i => Math.max(sum(series.map(s => Math.max(0, s[i] || 0))), sum(series.map(s => Math.max(0, -(s[i] || 0)))))));
@@ -332,15 +340,15 @@ function barsChart(series, colors, H = 110) {
       else { r += `<rect x="${(4 + i * bw + .5).toFixed(1)}" y="${neg.toFixed(1)}" width="${Math.max(.6, bw - 1).toFixed(1)}" height="${h.toFixed(1)}" fill="${colors[j]}"/>`; neg += h; }
     });
   }
-  return `<svg viewBox="0 0 ${W} ${H}"><line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#262c35"/>${r}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}"${axA(ax)}><line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#262c35"/>${r}${xhL(ax, H)}</svg>`;
 }
-function histChart(h, H = 70) {
+function histChart(h, H = 70, ax = '') {
   const n = h.length, mid = H / 2, bw = (W - 8) / n;
   const mx = Math.max(1e-9, ...h.filter(v => v != null).map(Math.abs));
   let r = '';
   h.forEach((v, i) => { if (v == null) return; const hh = Math.abs(v) / mx * (mid - 3);
     r += `<rect x="${(4 + i * bw + .5).toFixed(1)}" y="${(v >= 0 ? mid - hh : mid).toFixed(1)}" width="${Math.max(.6, bw - 1).toFixed(1)}" height="${hh.toFixed(1)}" fill="${v >= 0 ? '#ef4444' : '#22c55e'}"/>`; });
-  return `<svg viewBox="0 0 ${W} ${H}"><line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#262c35"/>${r}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}"${axA(ax)}><line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#262c35"/>${r}${xhL(ax, H)}</svg>`;
 }
 
 // ---------- state ----------
@@ -958,6 +966,80 @@ function rangeBar(s, px) {
   return `<div style="margin-top:10px"><div class="row small"><span class="muted">60 日低 ${fmt(lo)}</span><span class="muted">${px >= hi ? '在 60 日高點' : px <= lo ? '在 60 日低點' : '離高點 ' + fmt((px / hi - 1) * 100, 1) + '%'}</span><span class="muted">高 ${fmt(hi)}</span></div>
     <div style="position:relative;height:6px;border-radius:3px;background:linear-gradient(90deg,#22c55e55,#ef444455);margin-top:4px"><div style="position:absolute;left:calc(${pos.toFixed(1)}% - 5px);top:-3px;width:10px;height:12px;border-radius:3px;background:var(--text)"></div></div></div>`;
 }
+let PICK = null, dailyN = 20;
+const IND = {};
+function indOf(s) {
+  if (IND[s.code] && IND[s.code].n === s.c.length) return IND[s.code];
+  const [K, Dd] = kdCalc(s.h, s.l, s.c), [dif, dea, hist] = macdCalc(s.c);
+  return IND[s.code] = {n: s.c.length, K, D: Dd, R: rsiCalc(s.c), dif, dea, hist, ma5: sma(s.c, 5), ma20: sma(s.c, 20), ma60: sma(s.c, 60)};
+}
+const axDates = (s, kind) => kind === 'p' ? s.dates : kind === 'f' ? (s.fdates || []) : (s.w || []).map(x => x[0]);
+function axX(map, k, n) {
+  if (map === 'c') { const bw = (W - 12) / n; return 6 + bw * (k + .5); }
+  if (map === 'b') { const bw = (W - 8) / n; return 4 + bw * (k + .5); }
+  return 4 + (W - 8) * (n === 1 ? .5 : k / (n - 1));
+}
+function axK(map, X, n) {
+  const k = map === 'c' ? Math.floor((X - 6) / ((W - 12) / n)) : map === 'b' ? Math.floor((X - 4) / ((W - 8) / n)) : Math.round((X - 4) / (W - 8) * (n - 1));
+  return Math.max(0, Math.min(n - 1, k));
+}
+function onAx(e) {
+  const el = e.target.closest && e.target.closest('svg.ax'); if (!el || !curStock) return;
+  if (e.type === 'pointermove' && !e.buttons && e.pointerType !== 'mouse') return;
+  const s = CACHE[curStock]; if (!s || s.error) return;
+  const [kind, from, n, map] = el.dataset.ax.split(','), r = el.getBoundingClientRect();
+  const k = axK(map, (e.clientX - r.left) / r.width * W, +n), d = axDates(s, kind)[+from + k];
+  if (d && !(PICK && PICK.d === d && e.type === 'pointermove')) pickDate(d);
+}
+function pickDate(d) { PICK = {code: curStock, d}; applyPick(); }
+function clearPick() { PICK = null; applyPick(); }
+function applyPick() {
+  const s = CACHE[curStock], box = document.getElementById('kinfo');
+  if (!s || s.error) return;
+  const d = PICK && PICK.code === curStock ? PICK.d : null;
+  document.querySelectorAll('#t-stock svg.ax').forEach(el => {
+    const [kind, from, n, map] = el.dataset.ax.split(','), arr = axDates(s, kind);
+    let i = -1;
+    if (d) { if (kind === 'w') arr.forEach((x, j) => { if (x <= d) i = j; }); else i = arr.indexOf(d); }
+    const k = i - +from, x = i >= 0 && k >= 0 && k < +n ? axX(map, k, +n).toFixed(1) : -20, ln = el.querySelector('.xh');
+    if (ln) { ln.setAttribute('x1', x); ln.setAttribute('x2', x); }
+  });
+  document.querySelectorAll('#t-stock tr[data-d]').forEach(tr => tr.classList.toggle('pick', tr.dataset.d === d));
+  if (box) { box.innerHTML = d ? dayInfo(s, d) : ''; box.classList.toggle('hidden', !d); }
+}
+function dayInfo(s, d) {
+  const I = indOf(s), pi = s.dates.indexOf(d), fi = (s.fdates || []).indexOf(d);
+  const at = (a, i) => i >= 0 && a ? a[i] : null, prevOf = (a, i) => i > 0 && a ? a[i - 1] : null;
+  const c = at(s.c, pi), pc = prevOf(s.c, pi), pct = c != null && pc ? (c / pc - 1) * 100 : null;
+  const dl = (a, i) => { const v = at(a, i), p = prevOf(a, i); return v != null && p != null ? v - p : null; };
+  const wk = (s.w || []).filter(x => x[0] <= d), wl = wk[wk.length - 1], wp = wk[wk.length - 2];
+  const hold = D.holdings.find(h => h.code === s.code), P = hold ? posOf(hold) : null;
+  const cell = (l, v) => `<div><small>${l}</small>${v}</div>`;
+  const rows = [
+    cell('開', fmt(at(s.o, pi))), cell('高', fmt(at(s.h, pi))), cell('低', fmt(at(s.l, pi))), cell('收', `<span class="${cls(pct)}">${fmt(c)}</span>`),
+    cell('漲跌', `<span class="${cls(pct)}">${sgn(pct)}%</span>`), cell('量（張）', fmt(at(s.v, pi), 0)),
+    cell('MA5', fmt(at(I.ma5, pi))), cell('MA20', fmt(at(I.ma20, pi))), cell('MA60', fmt(at(I.ma60, pi))),
+    cell('K／D', `${fmt(at(I.K, pi), 0)}／${fmt(at(I.D, pi), 0)}`), cell('RSI', fmt(at(I.R, pi), 0)), cell('MACD 柱', `<span class="${cls(at(I.hist, pi))}">${sgn(at(I.hist, pi))}</span>`)];
+  if (fi >= 0) rows.push(cell('外資', lots(at(s.f, fi))), cell('投信', lots(at(s.t, fi))), cell('自營', lots(at(s.d, fi))),
+    cell('融資', `${fmt(at(s.mf, fi), 0)} ${lots(dl(s.mf, fi))}`), cell('融券', `${fmt(at(s.ms, fi), 0)} ${lots(dl(s.ms, fi))}`), cell('借券', at(s.sb, fi) == null ? '–' : `${fmt(at(s.sb, fi), 0)} ${lots(dl(s.sb, fi))}`));
+  if (wl) rows.push(cell(`大戶（${wl[0].slice(5)}）`, `${fmt(wl[1])}% <span class="${cls(wp ? wl[1] - wp[1] : 0)}">${wp ? sgn(wl[1] - wp[1]) : ''}</span>`));
+  if (P && P.cost && c != null && !P.us) rows.push(cell('對成本', `<span class="${cls(c - P.cost)}">${sgn((c / P.cost - 1) * 100, 1)}%</span>`));
+  return `<div class="row"><b>${mdW(d)} ${d.slice(0, 4)}</b><span class="muted small">左右滑動圖表換一天 <button class="x" onclick="clearPick()">✕</button></span></div><div class="kv">${rows.join('')}</div>
+    ${fi < 0 ? '<div class="muted small" style="margin-top:4px">法人、融資券只保留最近 60 天。</div>' : ''}`;
+}
+function dailyCard(s) {
+  const fd = s.fdates || [], n = Math.min(dailyN, s.c.length), d0 = s.dates.length;
+  let rows = '';
+  for (let i = d0 - 1; i >= d0 - n; i--) {
+    const d = s.dates[i], fi = fd.indexOf(d), c = s.c[i], pc = i > 0 ? s.c[i - 1] : null, pct = c != null && pc ? (c / pc - 1) * 100 : null;
+    const mfd = fi > 0 && s.mf && s.mf[fi] != null && s.mf[fi - 1] != null ? s.mf[fi] - s.mf[fi - 1] : null;
+    rows += `<tr class="tap" data-d="${d}" onclick="pickDate('${d}')"><td>${d.slice(5).replace('-', '/')}</td><td class="${cls(pct)}">${fmt(c)}</td><td class="${cls(pct)}">${sgn(pct)}</td><td>${fmt(s.v[i], 0)}</td>
+      <td>${fi >= 0 ? lots(s.f[fi]) : '–'}</td><td>${fi >= 0 ? lots(s.t[fi]) : '–'}</td><td>${lots(mfd)}</td></tr>`;
+  }
+  const more = s.c.length > 20 ? `<button class="ghost" style="margin-top:8px" onclick="event.stopPropagation();dailyN=${dailyN > 20 ? 20 : 60};render()">${dailyN > 20 ? '只看 20 天' : '看 60 天'}</button>` : '';
+  return fold('daily', '每日明細', `近 ${n} 天`, `<div style="overflow-x:auto"><table style="font-size:12px"><tr><th>日期</th><th>收盤</th><th>漲跌%</th><th>量</th><th>外資</th><th>投信</th><th>融資</th></tr>${rows}</table></div>${more}
+    <div class="hint" style="text-align:left">外資、投信、融資的單位是張，融資是當天增減。點任一列，或在圖上點、左右滑，下方會顯示那天的完整數值。</div>`, true);
+}
 function stockView(s) {
   const n = s.c.length, from = Math.max(0, n - range);
   const [cl, ci] = lastNum(s.c), prev = ci > 0 ? s.c[ci - 1] : null, pct = prev ? (cl - prev) / prev * 100 : null;
@@ -971,7 +1053,7 @@ function stockView(s) {
   const dmf = dlt(s.mf), dms = dlt(s.ms), dsb = dlt(s.sb);
   const w = s.w || [], wl = w[w.length - 1], wp = w[w.length - 2];
   const [K_, D_] = kdCalc(s.h, s.l, s.c), R = rsiCalc(s.c), [dif, dea, hist] = macdCalc(s.c);
-  const cut = a => a.slice(from);
+  const cut = a => a.slice(from), axP = `p,${from},${n - from},l`;
   // 持股：先放重點整理，技術面訊號不重複
   const wt = hold ? watchOf(s.code) : [];
   const dup = x => wt.some(y => ['新高', '新低', '量', '外資', '投信', '大戶'].some(k => x.includes(k) && y[1].includes(k)));
@@ -994,26 +1076,29 @@ function stockView(s) {
     ${rs != null || chips ? `<div class="mline">${rs != null ? `<span class="tag ${rs >= 80 ? 'up' : rs <= 20 ? 'down' : ''}">RS ${rs}</span>` : ''}${chips}</div>` : ''}</div>
   ${stockNewsCard(s.code)}
   <div class="card"><div class="chart-t"><b>K 線</b><span class="seg">${[60, 120].map(r => `<button class="${range === r ? 'on' : ''}" onclick="range=${r};render()">${r} 日</button>`).join('')}</span></div>
-    ${candleChart(s, from, P && !P.us ? P.cost : null)}</div>
+    ${candleChart(s, from, P && !P.us ? P.cost : null)}
+    <div class="muted small" style="margin-top:4px">在圖上點一下或左右滑，看那天的開高低收、指標和籌碼。</div></div>
+  ${dailyCard(s)}
+  <div id="kinfo" class="kinfo hidden"></div>
   ${fold('ind', '技術指標', `KD ${fmt(lastNum(K_)[0], 0)}・RSI ${fmt(lastNum(R)[0], 0)}`, `<div class="chart-t"><b>KD（9）</b><span><i style="background:#f59e0b"></i>K ${fmt(lastNum(K_)[0], 1)}</span><span><i style="background:#60a5fa"></i>D ${fmt(lastNum(D_)[0], 1)}</span></div>
-    ${lineChart([{data: cut(K_), color: '#f59e0b', w: 1.4}, {data: cut(D_), color: '#60a5fa', w: 1.4}], {h: 70, refs: [20, 80], d: 0})}
+    ${lineChart([{data: cut(K_), color: '#f59e0b', w: 1.4}, {data: cut(D_), color: '#60a5fa', w: 1.4}], {h: 70, refs: [20, 80], d: 0, ax: axP})}
     <div class="chart-t"><b>RSI（14）</b><span>${fmt(lastNum(R)[0], 1)}</span></div>
-    ${lineChart([{data: cut(R), color: '#a78bfa', w: 1.4}], {h: 60, refs: [30, 70], d: 0})}
+    ${lineChart([{data: cut(R), color: '#a78bfa', w: 1.4}], {h: 60, refs: [30, 70], d: 0, ax: axP})}
     <div class="chart-t"><b>MACD</b><span><i style="background:#f59e0b"></i>DIF ${fmt(lastNum(dif)[0])}</span><span><i style="background:#60a5fa"></i>DEA ${fmt(lastNum(dea)[0])}</span></div>
-    ${histChart(cut(hist))}`)}
+    ${histChart(cut(hist), 70, axP.replace(/l$/, 'b'))}`)}
   ${fold('flow', '三大法人', `外資 ${sumF}・投信 ${sumT}`, `<div class="chart-t"><span><i style="background:#60a5fa"></i>外資</span><span><i style="background:#f59e0b"></i>投信</span><span><i style="background:#8b95a5"></i>自營</span><span>近 ${fn} 日，到 ${fd[fd.length - 1] || '–'}（張）</span></div>
-    ${barsChart([s.f || [], s.t || [], s.d || []], ['#60a5fa', '#f59e0b', '#8b95a5'])}
+    ${barsChart([s.f || [], s.t || [], s.d || []], ['#60a5fa', '#f59e0b', '#8b95a5'], 110, `f,0,${fn},b`)}
     <table style="margin-top:6px"><tr><th></th><th>今日</th><th>5 日</th><th>20 日</th><th>連續</th></tr>${flowRows}</table>
     ${s.qfii != null ? `<div class="muted small" style="margin-top:6px">外資持股比率 ${fmt(s.qfii)}%（${esc(s.qfii_date)}）</div>` : ''}`, true)}
   ${fold('big', '集保大戶', wl ? `400張以上 ${fmt(wl[1])}%${wp ? '・週 ' + sgn(wl[1] - wp[1]) : ''}` : '沒有資料', wl ? `<div class="kv"><div><small>400張以上</small>${fmt(wl[1])}%</div><div><small>週增減</small><span class="${cls(wp ? wl[1] - wp[1] : 0)}">${wp ? sgn(wl[1] - wp[1]) : '–'}</span></div><div><small>50張以下</small>${fmt(wl[3])}%</div><div><small>股東人數</small>${fmt(wl[4], 0)}</div></div>
       <div class="chart-t"><span><i style="background:#ef4444"></i>400張以上%</span><span><i style="background:#f59e0b"></i>千張以上%</span></div>
-      ${lineChart([{data: w.map(x => x[1]), color: '#ef4444'}, {data: w.map(x => x[2]), color: '#f59e0b'}])}
+      ${lineChart([{data: w.map(x => x[1]), color: '#ef4444'}, {data: w.map(x => x[2]), color: '#f59e0b'}], {ax: `w,0,${w.length},l`})}
       <div class="muted small">${w.length} 週，最新 ${esc(wl[0])}。集保每週五公布。</div>` : '<div class="muted small">還沒有這檔的集保資料。</div>', true)}
   ${fold('margin', '融資融券', `融資 ${lots(dmf)}・融券 ${lots(dms)}`, `<div class="kv"><div><small>融資餘額</small>${fmt(mf, 0)}</div><div><small>融資增減</small>${lots(dmf)}</div><div><small>融券餘額</small>${fmt(ms, 0)}</div><div><small>融券增減</small>${lots(dms)}</div></div>
     <div class="chart-t"><span><i style="background:#ef4444"></i>融資餘額</span><span><i style="background:#22c55e"></i>融券餘額</span></div>
-    ${lineChart([{data: s.mf || [], color: '#ef4444'}], {h: 70, d: 0})}
-    ${lineChart([{data: s.ms || [], color: '#22c55e'}], {h: 50, d: 0})}
-    ${(s.sb || []).some(v => v != null) ? `<div class="chart-t"><b>借券賣出餘額（張）</b><span>${fmt(sb, 0)}</span><span class="${cls(dsb)}">${sgn(dsb, 0)}</span></div>${lineChart([{data: s.sb, color: '#f59e0b'}], {h: 60, d: 0})}` : '<div class="muted small">借券賣出資料只有上市股票。</div>'}`)}`;
+    ${lineChart([{data: s.mf || [], color: '#ef4444'}], {h: 70, d: 0, ax: `f,0,${(s.mf || []).length},l`})}
+    ${lineChart([{data: s.ms || [], color: '#22c55e'}], {h: 50, d: 0, ax: `f,0,${(s.ms || []).length},l`})}
+    ${(s.sb || []).some(v => v != null) ? `<div class="chart-t"><b>借券賣出餘額（張）</b><span>${fmt(sb, 0)}</span><span class="${cls(dsb)}">${sgn(dsb, 0)}</span></div>${lineChart([{data: s.sb, color: '#f59e0b'}], {h: 60, d: 0, ax: `f,0,${s.sb.length},l`})}` : '<div class="muted small">借券賣出資料只有上市股票。</div>'}`)}`;
 }
 function toggleWatch(code) {
   let w = watch(); w = w.includes(code) ? w.filter(c => c !== code) : [code, ...w]; LS.set('watch', w); render();
@@ -1053,6 +1138,7 @@ function render() {
     const s = CACHE[curStock], r = BY[curStock];
     $('#title').textContent = r ? `${r[1]} ${curStock}` : curStock;
     $('#t-stock').innerHTML = !s ? '<div class="card muted">讀取中…</div>' : s.error ? `<div class="card muted">${esc(s.error)}</div>` : stockView(s);
+    if (s && !s.error && PICK && PICK.code === curStock) applyPick();
     return;
   }
   $('#title').textContent = '盤後籌碼';
@@ -1066,6 +1152,7 @@ function render() {
 
 function show(data) {
   D = data;
+  if (!window.__ax) { window.__ax = 1; ['pointerdown', 'pointermove'].forEach(t => document.addEventListener(t, onAx)); }
   (D.stocks || []).forEach(r => BY[r[0]] = r);
   $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#sub').textContent = `收盤 ${(D.quote_date || '–').slice(5)}・集保週 ${(D.tdcc_week || '–').slice(5)}・更新 ${String(D.generated || '').slice(5)}`;
