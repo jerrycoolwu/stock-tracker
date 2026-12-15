@@ -1,12 +1,19 @@
 name: live
-# 盤中即時：週一到週五 台北 09:00–13:45 約每 15 分鐘抓一次持股與族群的即時價。
-# 時間是 UTC（01–05 點 = 台北 09–13 點）。GitHub 排程忙的時候可能延後或漏掉幾次，
-# 所以排兩組錯開的時間（整點的 :00/:15… 和 :07/:22…），平均大約 7–8 分鐘更新一次。
-# 也可以在 Actions → live → Run workflow 手動立刻跑一次。
+# 盤中即時：啟動一次後，在 GitHub 的機器上每 5 分鐘抓一次持股與族群的即時價，台北 13:35 後自己結束。
+# GitHub 很密的排程（每 15 分鐘）常被整批略過，所以改成只排幾個「啟動時間」（台北 08:41 起約每半小時一個），
+# 哪一個先跑起來，就由它一路跑到收盤；其他的會排隊，等收盤後只抓一次就結束。
+# 排程都沒跑時，也可以在 Actions → live → Run workflow 手動按一次，就會跑到當天收盤。
 on:
   schedule:
-    - cron: "*/15 1-5 * * 1-5"
-    - cron: "7,22,37,52 1-5 * * 1-5"
+    - cron: "41 0 * * 1-5"
+    - cron: "13 1 * * 1-5"
+    - cron: "47 1 * * 1-5"
+    - cron: "23 2 * * 1-5"
+    - cron: "53 2 * * 1-5"
+    - cron: "29 3 * * 1-5"
+    - cron: "59 3 * * 1-5"
+    - cron: "31 4 * * 1-5"
+    - cron: "3 5 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -14,28 +21,42 @@ permissions:
 
 concurrency:
   group: live
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: 抓即時報價（加密）
+      - name: 盤中每 5 分鐘抓一次即時報價（加密後放到 live 分支，收盤後自己結束）
         env:
           TRACKER_SNAPSHOT_PASSWORD: ${{ secrets.TRACKER_SNAPSHOT_PASSWORD }}
           TRACKER_HOLDINGS: ${{ secrets.TRACKER_HOLDINGS }}
-        run: python -m core.live out/live.json
-      - name: 放到 live 分支（每次覆蓋成一個 commit）
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          cd out
-          git init -q -b live
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add live.json
-          git commit -q -m "live $(date -u +%FT%H:%MZ)"
-          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" live
+          push() (
+            rm -rf pub && mkdir pub && cp out/live.json pub/ && cd pub &&
+            git init -q -b live &&
+            git config user.name "github-actions[bot]" &&
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com" &&
+            git add live.json && git commit -q -m "live $(date -u +%FT%H:%MZ)" &&
+            git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" live
+          )
+          n=0
+          while :; do
+            dow=$(TZ=Asia/Taipei date +%u); hm=$((10#$(TZ=Asia/Taipei date +%H%M)))
+            if [ "$n" -gt 0 ] && { [ "$dow" -gt 5 ] || [ "$hm" -gt 1335 ]; }; then echo "收盤了，結束（共抓 $n 次）"; break; fi
+            if [ "$n" -gt 0 ] && [ "$hm" -lt 855 ]; then sleep 60; continue; fi
+            if python -m core.live out/live.json; then
+              if push; then echo "已更新（台北 $(TZ=Asia/Taipei date +%H:%M)）"; else echo "::warning::推送失敗，下次再試"; fi
+            else
+              echo "::warning::這次沒抓到，5 分鐘後再試"
+            fi
+            n=$((n + 1))
+            sleep 300
+          done
