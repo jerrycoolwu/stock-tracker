@@ -92,5 +92,29 @@ class Fetch(unittest.TestCase):
         self.assertEqual(sorted(got), ["0050", "2330"])
 
 
+class Main(unittest.TestCase):
+    def test_writes_trading_day_next_to_file(self):
+        import json
+        import tempfile
+        js = {"msgArray": [row("2330", d="20261211"), row("1234", d="20261211")]}
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, {"TRACKER_SNAPSHOT_PASSWORD": "x", "TRACKER_HOLDINGS": "2330"}), \
+                mock.patch.object(live, "fetch", lambda keys: (sources.parse_mis(js), 0)), \
+                mock.patch.object(live.snapshot, "encrypt", lambda b, pw: {"box": len(b)}):
+            out = os.path.join(d, "live.json")
+            self.assertEqual(live.main(out), 0)
+            self.assertEqual(open(live.day_path(out), encoding="utf-8").read(), "2026-12-11")
+            self.assertIn("box", json.load(open(out, encoding="utf-8")))
+
+    def test_no_quotes_writes_nothing(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, {"TRACKER_SNAPSHOT_PASSWORD": "x", "TRACKER_HOLDINGS": "2330"}), \
+                mock.patch.object(live, "fetch", lambda keys: ({}, 5)):
+            out = os.path.join(d, "live.json")
+            self.assertEqual(live.main(out), 1)
+            self.assertFalse(os.path.exists(live.day_path(out)))
+
+
 if __name__ == "__main__":
     unittest.main()

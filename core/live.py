@@ -99,14 +99,22 @@ def main(out_path):
     quotes, bad = fetch(list(INDEX_KEYS) + _keys(codes))
     data = build(cfg, quotes)
     print(f"即時報價：{len(quotes) - len(data['index'])} 檔，指數 {len(data['index'])} 個，失敗批次 {bad}，族群 {len(data['groups'])} 個，"
-          f"持股缺價 {data['hold_missing']} 檔，資料時間 {data['time']}")
+          f"持股缺價 {data['hold_missing']} 檔，資料時間 {data['date']} {data['time']}")
     if len(quotes) <= len(data["index"]):  # nothing but the indices: keep the last good file
         print("::error::沒有抓到即時報價")
         return 1
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(snapshot.encrypt(json.dumps(data, ensure_ascii=False).encode(), pw), f)
+    # Plain trading day of the quotes next to the file (a date only, never pushed): the
+    # workflow loop reads it to stop early when the market is closed today.
+    with open(day_path(out_path), "w", encoding="utf-8") as f:
+        f.write(data["date"])
     return 0
+
+
+def day_path(out_path):
+    return os.path.splitext(out_path)[0] + ".day"
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 name: live
-# 盤中即時：啟動一次後，在 GitHub 的機器上每 5 分鐘抓一次持股與族群的即時價，台北 13:35 後自己結束。
+# 盤中即時：啟動一次後，在 GitHub 的機器上每 5 分鐘抓一次持股與族群的即時價，抓到 13:30 收盤價（台北 13:33 以後）就結束，
+# 最晚 14:00；週末、或 09:30 後證交所報價還是前一天（今天沒開盤）時抓一次就結束。單次抓取最多 4 分鐘，不會卡住。
 # GitHub 很密的排程（每 15 分鐘）常被整批略過，所以改成只排幾個「啟動時間」（台北 08:41 起約每半小時一個），
 # 哪一個先跑起來，就由它一路跑到收盤；其他的會排隊，等收盤後只抓一次就結束。
 # 排程都沒跑時，也可以在 Actions → live → Run workflow 手動按一次，就會跑到當天收盤。
@@ -26,7 +27,7 @@ concurrency:
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,18 +46,29 @@ jobs:
             git config user.name "github-actions[bot]" &&
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com" &&
             git add live.json && git commit -q -m "live $(date -u +%FT%H:%MZ)" &&
-            git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" live
+            { git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" live ||
+              { sleep 15; git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" live; }; }
           )
+          tpe() { TZ=Asia/Taipei date "$@"; }
+          start=$((10#$(tpe +%H%M)))
           n=0
           while :; do
-            dow=$(TZ=Asia/Taipei date +%u); hm=$((10#$(TZ=Asia/Taipei date +%H%M)))
-            if [ "$n" -gt 0 ] && { [ "$dow" -gt 5 ] || [ "$hm" -gt 1335 ]; }; then echo "收盤了，結束（共抓 $n 次）"; break; fi
+            hm=$((10#$(tpe +%H%M)))
             if [ "$n" -gt 0 ] && [ "$hm" -lt 855 ]; then sleep 60; continue; fi
-            if python -m core.live out/live.json; then
-              if push; then echo "已更新（台北 $(TZ=Asia/Taipei date +%H:%M)）"; else echo "::warning::推送失敗，下次再試"; fi
-            else
-              echo "::warning::這次沒抓到，5 分鐘後再試"
-            fi
             n=$((n + 1))
+            # 單次最多 4 分鐘：證交所沒回應時不會卡住整個迴圈
+            if timeout 240 python -m core.live out/live.json; then
+              got=1
+              if push; then echo "已更新（台北 $(tpe +%H:%M)）"; else echo "::warning::推送失敗，下次再試"; fi
+            else
+              got=0; echo "::warning::這次沒抓到，5 分鐘後再試"
+            fi
+            if [ "$(tpe +%u)" -gt 5 ]; then echo "週末，抓一次就結束"; break; fi
+            # 09:30 以後報價日期還不是今天：今天沒開盤（假日、颱風假），不用一直跑
+            if [ "$got" = 1 ] && [ "$hm" -ge 930 ] && [ "$(cat out/live.day 2>/dev/null)" != "$(tpe +%F)" ]; then echo "今天沒開盤，結束"; break; fi
+            # 13:33 以後抓到的已經含 13:30 收盤價；最晚 14:00 一定結束
+            if { [ "$got" = 1 ] && [ "$hm" -ge 1333 ]; } || [ "$hm" -ge 1400 ]; then echo "收盤了，結束（共抓 $n 次）"; break; fi
+            # 08:10 前啟動的話，等開盤再一路跑到收盤會超過 6 小時上限：抓一次就結束
+            if [ "$start" -lt 810 ]; then echo "::notice::08:10 前啟動，只抓一次；08:10 後再按 Run workflow 會一路跑到收盤"; break; fi
             sleep 300
           done
