@@ -29,6 +29,15 @@ TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 
 
 # ------------------------------------------------------------- data
+
+def _maxdate(con, table):
+    """Latest date stored in a table, or None if the table is missing or empty."""
+    try:
+        return con.execute(f"SELECT max(date) FROM {table}").fetchone()[0]
+    except Exception:  # noqa: BLE001 - table not created yet
+        return None
+
+
 def _close_quotes(con):
     d = con.execute("SELECT max(date) FROM quotes").fetchone()[0]
     if not d:
@@ -76,6 +85,7 @@ def collect(con, cfg):
     return {"generated": update.now_tpe().strftime("%Y-%m-%d %H:%M"),
             "quote_date": qdate, "tdcc_week": con.execute("SELECT max(date) FROM tdcc").fetchone()[0],
             "inst_date": con.execute("SELECT max(date) FROM inst").fetchone()[0],
+            "margin_date": _maxdate(con, "margin"), "sbl_date": _maxdate(con, "sbl"), "pe_date": _maxdate(con, "pe"),
             "holdings": holds, "fx": _fx(con),
             "bench": {"name": "0050", "px": [[r["date"], r["close"]] for r in analytics.price_series(con, "0050", 60)]}, "groups": groups, "industries": inds[:40], "industry_date": ind_date,
             "sector_index": idx, "sector_date": idx_d}

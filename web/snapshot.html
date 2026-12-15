@@ -1347,7 +1347,7 @@ function heatmap(list, by, onTap, H = 380) {
     const t = r.it, v = by === 'score' ? (t.v - 50) : t.v, big = r.w > 46 && r.h > 26, fs = Math.max(9, Math.min(14, r.w / 6));
     return `<g class="tap" onclick="${onTap}('${esc(t.key)}')"><rect x="${(r.x + .5).toFixed(1)}" y="${(r.y + .5).toFixed(1)}" width="${Math.max(0, r.w - 1).toFixed(1)}" height="${Math.max(0, r.h - 1).toFixed(1)}" fill="${heatColor(v, span)}"/>`
       + (big ? `<text x="${(r.x + r.w / 2).toFixed(1)}" y="${(r.y + r.h / 2 - 2).toFixed(1)}" text-anchor="middle" fill="#fff" font-size="${fs.toFixed(0)}">${esc(t.label)}</text>
-         <text x="${(r.x + r.w / 2).toFixed(1)}" y="${(r.y + r.h / 2 + fs).toFixed(1)}" text-anchor="middle" fill="#fff" font-size="${(fs - 2).toFixed(0)}" opacity=".9">${by === 'score' ? t.v : sgn(t.v) + '%'}</text>` : '') + '</g>';
+         <text x="${(r.x + r.w / 2).toFixed(1)}" y="${(r.y + r.h / 2 + fs).toFixed(1)}" text-anchor="middle" fill="#fff" font-size="${(fs - 2).toFixed(0)}" opacity=".9">${by === 'score' ? (t.v ?? '–') : sgn(t.v) + '%'}</text>` : '') + '</g>';
   }).join('') + '</svg>';
 }
 function spark(a, b, w = 84, h = 26) {
@@ -1361,7 +1361,7 @@ function themeRow(t) {
   const tag = (t.tags || [])[0];
   return `<div class="hrow tap" onclick="openTheme('${esc(t.name)}')">
     <div><div class="nm"><span class="muted small">#${t.rank}</span> ${esc(t.name)} <span class="code">${t.n} 檔</span>${t.has_holding ? ' <span class="tag info" style="font-size:10px;margin:0">持股</span>' : ''}</div>
-      <div class="note"><span class="muted">強度 ${t.score}・5日 </span><span class="${cls(t.r5)}">${sgn(t.r5, 1)}%</span><span class="muted">・漲 ${t.up}/${t.n}</span>${tag ? ` <span class="${tag[0] === 'up' ? 'up' : tag[0] === 'down' ? 'down' : 'muted'}">${esc(tag[1])}</span>` : ''}</div></div>
+      <div class="note"><span class="muted">強度 ${t.score ?? '–'}・5日 </span><span class="${cls(t.r5)}">${sgn(t.r5, 1)}%</span><span class="muted">・漲 ${t.up}/${t.n}</span>${tag ? ` <span class="${tag[0] === 'up' ? 'up' : tag[0] === 'down' ? 'down' : 'muted'}">${esc(tag[1])}</span>` : ''}</div></div>
     <div>${spark(t.idx || [], t.bidx, 64, 26)}</div>
     <div class="pr"><span class="pill ${cls(t.r1)}">${sgn(t.r1)}%</span><div class="small muted">量 ${fmt(t.vol_ratio, 1)} 倍</div></div></div>`;
 }
@@ -1426,7 +1426,7 @@ function themeView(t) {
       <div class="hint">億元＝張數×收盤價。大戶資料 ${t.big_n}/${t.n} 檔，資料週 ${(R.week || '–').slice(5)}。</div>`;
   return `<div class="card${t.has_holding ? ' held' : ''}"><div class="row"><div><span class="name" style="font-size:19px">${esc(t.name)}</span><span class="code">${t.kind === 'industry' ? '產業' : '族群'}・${t.n} 檔・第 ${t.rank} 名</span></div><span class="pill ${cls(t.r1)}" style="font-size:16px">${sgn(t.r1)}%</span></div>
     <div class="tags">${tagHtml(t.tags)}</div>
-    ${kv([['強度', t.score], ['5 日', c(t.r5, 1, '%')], ['上漲家數', t.up + '/' + t.n], ['量能', fmt(t.vol_ratio, 1) + ' 倍']])}
+    ${kv([['強度', t.score ?? '–'], ['5 日', c(t.r5, 1, '%')], ['上漲家數', t.up + '/' + t.n], ['量能', fmt(t.vol_ratio, 1) + ' 倍']])}
     <div class="chart-t"><b>近 20 日</b><span><i style="background:#ef4444"></i>族群</span><span><i style="background:#5b6472"></i>大盤</span></div>
     ${lineChart([{data: t.bidx, color: '#5b6472', w: 1.2}, {data: t.idx, color: '#ef4444'}], {h: 100, refs: [100]})}</div>
   ${fold('theme-more', '更多數據', '籌碼・資金・名次', more)}
@@ -1767,7 +1767,7 @@ function show(data) {
   applyHoldEdit();
   $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
   const md = d => String(d || '–').slice(5).replace('-', '/');   // 全頁日期統一寫成 12/15
-  $('#sub').textContent = `收盤 ${md(D.quote_date)}・集保 ${md(D.tdcc_week)}・更新 ${md(D.generated)}`;
+  $('#sub').textContent = `收盤 ${md(D.quote_date)}${D.inst_date && D.inst_date !== D.quote_date ? `・法人 ${md(D.inst_date)}` : ''}・集保 ${md(D.tdcc_week)}・更新 ${md(D.generated)}`;
   $('#demoNote').classList.toggle('hidden', !D.demo);
   document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => {
     curTab = b.dataset.t; if (curStock || curTheme) { curStock = null; curTheme = null; history.pushState({}, '', '#'); } render(); window.scrollTo(0, 0);
@@ -1873,12 +1873,22 @@ function uiAge() {   // 標題列下方：資料有多新（盤中看即時，�
   el.innerHTML = `<span class="tap age-btn" onclick="ageToggle()">${badge}${AGE_CHECKED ? `<span class="muted"> ${esc(AGE_CHECKED)} 已檢查</span>` : ''} <span class="muted">${AGE_OPEN ? '▴' : 'ⓘ'}</span></span>`;
   const box = $('#agePanel'); if (box) box.innerHTML = AGE_OPEN ? agePanel(st) : '';
 }
+// 各類盤後資料各自的日期與平常公布時間（台北）：收盤約 14:00、法人約 15:30、本益比傍晚、融資與借券約 21:30
+function srcDates() {
+  const f = d => d ? esc(String(d).slice(5).replace('-', '/')) : '–';
+  const q = D.quote_date, items = [['收盤', D.quote_date, '14:00'], ['法人', D.inst_date, '15:30'], ['本益比', D.pe_date, '傍晚'],
+    ['融資', D.margin_date, '21:30'], ['借券', D.sbl_date, '21:30']].filter(([, d]) => d !== undefined);
+  const late = items.filter(([, d]) => q && d && d < q);
+  return items.map(([k, d]) => `${k} ${f(d)}`).join('・')
+    + (late.length ? `<br><span class="muted">${late.map(([k, , t]) => `${k}${t.includes(':') ? '約 ' : ''}${t}`).join('、')} 公布，晚上 21:40 的更新會補齊 ${f(q)} 的資料。</span>` : '');
+}
 function agePanel(st) {
   const gh = ghRepo(), url = gh ? `https://github.com/${gh[0]}/${gh[1]}/actions` : '';
   const ago = LIVE_AT ? Math.max(0, Math.round((Date.now() - LIVE_AT) / 60e3)) : null;
   const liveLine = !LIVE ? (PW && gh ? '這次開頁面還沒讀到' : '這個頁面沒有即時資料')
     : `${esc(liveWhen())} 的報價${ago != null ? `，${ago ? ago + ' 分鐘前' : '剛剛'}讀到` : ''}${LIVE_SRC === 'raw' ? '（備援來源，可能晚 5 分鐘）' : ''}`;
   const rows = [['盤中即時', liveLine], ['盤後資料', `${esc((D.quote_date || '–').slice(5).replace('-', '/'))} 收盤・${esc(String(D.generated || '–').slice(5))} 產生`]];
+  rows.push(['各項資料', srcDates()]);
   if (st && st.why) rows.push(['現在', esc(st.why)]);
   if (NEWBUILD) rows.push(['有新的', localStorage.getItem('snapPw') ? '盤後資料有新的一份，按「↻ 刷新」就會重新載入。' : '盤後資料有新的一份，重新整理頁面後輸入密碼就會看到。']);
   if (AGE_NOTE) rows.push([`${esc(AGE_CHECKED)} 刷新`, esc(AGE_NOTE)]);

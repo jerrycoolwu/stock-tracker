@@ -61,6 +61,14 @@ def run(cfg, base):
                         "news", "mops", "revenue", "pe", "eps")}
     counts["days"] = con.execute("SELECT count(DISTINCT date) FROM quotes").fetchone()[0]
     print("資料筆數：", ", ".join(f"{k}={v}" for k, v in counts.items()))
+    latest = {}
+    for label, table in (("收盤", "quotes"), ("法人", "inst"), ("融資", "margin"), ("借券", "sbl"),
+                         ("外資持股", "qfii"), ("本益比", "pe"), ("集保", "tdcc_sum")):
+        try:
+            latest[label] = con.execute(f"SELECT max(date) FROM {table}").fetchone()[0] or "-"
+        except Exception:  # noqa: BLE001 - table not created yet
+            latest[label] = "-"
+    print("各類資料最新日期：", "，".join(f"{k} {v}" for k, v in latest.items()))
     price_check(con, cfg)
     if not pw:
         print("::error::還沒設定密鑰 TRACKER_SNAPSHOT_PASSWORD，為了不公開持股，這次不產生頁面。")
