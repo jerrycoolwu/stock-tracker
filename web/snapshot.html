@@ -804,7 +804,7 @@ function liveState() {
     if (qm != null && qm >= end) return {lv: 'ok', short: '今日收盤 ' + t, why: `已經是今天 ${t} 的收盤價（盤中即時），法人與融資等盤後資料晚上更新。`};
     const idle = run === N.today && wrote != null ? N.m - wrote : null;   // 盤中更新多久沒寫入新的檔案
     if (N.m > end + 12) return {lv: 'old', short: `即時停在 ${t}`, act: true,
-      why: `盤中更新在收盤前就停了，最後一筆是 ${t}。收盤價等盤後更新（台北約 15:45）就會出現。`};
+      why: `盤中更新在收盤前就停了，最後一筆是 ${t}。收盤價等盤後更新（台北 14:05 以後）就會出現。`};
     if (wk && N.m >= 9 * 60 && idle != null && idle > 15) return {lv: 'old', short: `即時停在 ${t}`, act: true,
       why: `已經 ${idle} 分鐘沒有新的即時報價（最後一筆 ${t}，平常每 5 分鐘一次）。`};
     return {lv: 'ok', short: '即時 ' + t, why: `今天 ${t} 的報價，盤中每 5 分鐘更新一次。`};
@@ -1880,7 +1880,7 @@ function srcDates() {
     ['融資', D.margin_date, '21:30'], ['借券', D.sbl_date, '21:30']].filter(([, d]) => d !== undefined);
   const late = items.filter(([, d]) => q && d && d < q);
   return items.map(([k, d]) => `${k} ${f(d)}`).join('・')
-    + (late.length ? `<br><span class="muted">${late.map(([k, , t]) => `${k}${t.includes(':') ? '約 ' : ''}${t}`).join('、')} 公布，晚上 21:40 的更新會補齊 ${f(q)} 的資料。</span>` : '');
+    + (late.length ? `<br><span class="muted">${late.map(([k, , t]) => `${k}${t.includes(':') ? '約 ' : ''}${t}`).join('、')} 公布，之後的盤後更新會補上 ${f(q)} 的資料。</span>` : '');
 }
 function agePanel(st) {
   const gh = ghRepo(), url = gh ? `https://github.com/${gh[0]}/${gh[1]}/actions` : '';
@@ -1895,7 +1895,7 @@ function agePanel(st) {
   const adv = runAdvice(st);
   return `<div class="agebox">${rows.map(([k, v]) => `<div><span class="lbl">${k}</span>${v}</div>`).join('')}
     ${adv ? `<div class="adv">${adv}</div>` : ''}
-    <div class="muted">盤中（台北 09:00–13:30）每 5 分鐘自動更新即時報價；盤後資料平日約 15:45 與 21:40 更新，GitHub 有時會晚幾個小時才跑。${url && !adv ? `執行紀錄在 <a href="${url}" target="_blank" rel="noopener">GitHub Actions</a>。` : ''}</div>
+    <div class="muted">盤中（台北 09:00–13:30）每 5 分鐘自動更新即時報價；盤後資料平日在收盤價、法人、本益比、融資借券各自公布後更新（約 14:05、15:35、17:05、21:35），GitHub 有時會晚幾個小時才跑。「↻ 刷新」是重新讀取 GitHub 上最新的一份，不會啟動更新。${url && !adv ? `執行紀錄在 <a href="${url}" target="_blank" rel="noopener">GitHub Actions</a>。` : ''}</div>
     <div style="text-align:right"><button class="ghost" onclick="ageToggle()">收起</button></div></div>`;
 }
 function uiAfterRender() {

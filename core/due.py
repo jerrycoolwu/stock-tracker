@@ -4,7 +4,7 @@ GitHub runs scheduled workflows late (hours late is common) or skips them, so
 after-close.yml lists several extra start times. Each scheduled run first asks
 this module whether a build is still due: it is due unless the last successful
 build started at or after the most recent time new data should exist
-(weekdays 15:45 and 21:40, Saturday 10:00, Taipei). Manual runs always build.
+(weekdays 14:05, 15:35, 17:05 and 21:35, Saturday 10:00, Taipei). Manual runs always build.
 
 The last build's start time comes from the `state` branch commit message,
 "state <Taipei start time ISO> <outcome>"; anything else (older format, no
@@ -20,8 +20,9 @@ import sys
 
 TPE = dt.timezone(dt.timedelta(hours=8))
 # weekday() -> (hour, minute) when that day's data should be complete enough to build
-SLOTS = {0: [(15, 45), (21, 40)], 1: [(15, 45), (21, 40)], 2: [(15, 45), (21, 40)],
-         3: [(15, 45), (21, 40)], 4: [(15, 45), (21, 40)], 5: [(10, 0)]}
+# 14:05 收盤價、15:35 三大法人、17:05 外資持股與本益比、21:35 融資融券與借券
+WEEKDAY = [(14, 5), (15, 35), (17, 5), (21, 35)]
+SLOTS = {0: WEEKDAY, 1: WEEKDAY, 2: WEEKDAY, 3: WEEKDAY, 4: WEEKDAY, 5: [(10, 0)]}
 
 
 def latest_slot(now):
