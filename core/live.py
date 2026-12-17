@@ -4,14 +4,18 @@
 The repository is public, so this prints counts only, never codes.
 Usage: python -m core.live out/live.json
 """
+import datetime as dt
 import json
 import os
+import re
 import sys
 import time
+import urllib.parse
 
 from . import net, snapshot, sources, update
 
 INDEX_KEYS = {"tse_t00.tw": "加權指數", "otc_o00.tw": "櫃買指數"}
+REASONS = []   # short failure reasons for the log (no codes)
 
 
 def themes(cfg):
@@ -30,6 +34,15 @@ def _keys(codes):
     return out
 
 
+def _reason(e):
+    """A short reason for a failed request with the URL (which names stock codes) cut off."""
+    s = str(e).split(" -> ", 1)[-1]
+    s = re.sub(r"https?://\S+", "", s)
+    if "不是 JSON" in s:
+        return "回傳不是 JSON（可能是維護或阻擋頁面）"
+    return s.strip()[:80] or type(e).__name__
+
+
 def fetch(keys, batch=40, max_bad_in_row=3):
     # Short timeout and one retry: with net.get's defaults (30 s x 3 tries) a slow or
     # blocking MIS could outlast the job's 10-minute limit and nothing would be pushed.
@@ -41,7 +54,9 @@ def fetch(keys, batch=40, max_bad_in_row=3):
             js = net.get_json(sources.MIS_URL, {"ex_ch": part, "json": "1", "delay": "0",
                                                 "_": str(int(time.time() * 1000))},
                               referer="https://mis.twse.com.tw/stock/index.jsp", timeout=10, retries=1)
-        except net.FetchError:
+        except net.FetchError as e:
+            if not REASONS:
+                REASONS.append(_reason(e))
             bad += 1
             in_row += 1
             if in_row >= max_bad_in_row:  # MIS is down or blocking us: give up early
@@ -51,6 +66,47 @@ def fetch(keys, batch=40, max_bad_in_row=3):
         in_row = 0
         got.update(sources.parse_mis(js))
     return got, bad
+
+
+def yahoo_quote(symbol):
+    """Latest price from Yahoo's public chart JSON (backup when MIS refuses)."""
+    js = net.get_json(sources.YAHOO_CHART + urllib.parse.quote(symbol), {"range": "1d", "interval": "1d"}, timeout=10, retries=1)
+    res = ((js or {}).get("chart") or {}).get("result") or []
+    if not res:
+        return None
+    m = res[0].get("meta") or {}
+    p, y = m.get("regularMarketPrice"), m.get("chartPreviousClose") or m.get("previousClose")
+    if p is None or not y:
+        return None
+    off = m.get("gmtoffset") or 8 * 3600
+    t = m.get("regularMarketTime")
+    when = dt.datetime.fromtimestamp(t + off, dt.timezone.utc) if t else None
+    vol = (m.get("regularMarketVolume") or 0) / 1000   # 股 -> 張
+    return {"price": float(p), "ref": float(y), "pct": (float(p) - float(y)) / float(y) * 100,
+            "volume": vol, "value": float(p) * vol * 1000, "high": m.get("regularMarketDayHigh"),
+            "low": m.get("regularMarketDayLow"), "limit_up": None,
+            "time": when.strftime("%H:%M:%S") if when else "", "date": when.date().isoformat() if when else ""}
+
+
+def fetch_yahoo(codes):
+    """Backup for the holdings and the TAIEX only (one request each, so no themes)."""
+    got = {}
+    try:
+        q = yahoo_quote("^TWII")
+    except net.FetchError:
+        q = None
+    if q:
+        got["t00"] = {**q, "code": "t00", "name": "加權指數", "market": "tse"}
+    for c in codes:
+        for suf, mk in ((".TW", "tse"), (".TWO", "otc")):
+            try:
+                q = yahoo_quote(c + suf)
+            except net.FetchError:
+                q = None
+            if q:
+                got[c] = {**q, "code": c, "name": "", "market": mk}
+                break
+    return got
 
 
 def build(cfg, quotes):
@@ -97,8 +153,22 @@ def main(out_path):
     codes = sorted({h["code"] for h in cfg["holdings"] if h.get("market", "TW") != "US"}
                    | {c for cs in themes(cfg).values() for c in cs})
     quotes, bad = fetch(list(INDEX_KEYS) + _keys(codes))
+    hold_codes = [h["code"] for h in cfg["holdings"] if h.get("market", "TW") != "US"]
+    if REASONS:
+        print("證交所即時報價失敗原因：" + "；".join(REASONS))
+    src = "證交所"
+    if sum(1 for c in hold_codes if c in quotes) == 0 and hold_codes:
+        try:
+            yq = fetch_yahoo(hold_codes)
+        except Exception as e:  # noqa: BLE001
+            yq = {}
+            print("備援來源也失敗：" + _reason(e))
+        if yq:
+            src = "Yahoo 備援"
+            quotes = {**yq, **quotes}
     data = build(cfg, quotes)
-    print(f"即時報價：{len(quotes) - len(data['index'])} 檔，指數 {len(data['index'])} 個，失敗批次 {bad}，族群 {len(data['groups'])} 個，"
+    data["src"] = src
+    print(f"來源：{src}。即時報價：{len(quotes) - len(data['index'])} 檔，指數 {len(data['index'])} 個，失敗批次 {bad}，族群 {len(data['groups'])} 個，"
           f"持股缺價 {data['hold_missing']} 檔，資料時間 {data['date']} {data['time']}")
     if len(quotes) <= len(data["index"]):  # nothing but the indices: keep the last good file
         print("::error::沒有抓到即時報價")

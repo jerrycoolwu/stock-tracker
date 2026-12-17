@@ -1886,7 +1886,7 @@ function agePanel(st) {
   const gh = ghRepo(), url = gh ? `https://github.com/${gh[0]}/${gh[1]}/actions` : '';
   const ago = LIVE_AT ? Math.max(0, Math.round((Date.now() - LIVE_AT) / 60e3)) : null;
   const liveLine = !LIVE ? (PW && gh ? '這次開頁面還沒讀到' : '這個頁面沒有即時資料')
-    : `${esc(liveWhen())} 的報價${ago != null ? `，${ago ? ago + ' 分鐘前' : '剛剛'}讀到` : ''}${LIVE_SRC === 'raw' ? '（備援來源，可能晚 5 分鐘）' : ''}`;
+    : `${esc(liveWhen())} 的報價${ago != null ? `，${ago ? ago + ' 分鐘前' : '剛剛'}讀到` : ''}${LIVE_SRC === 'raw' ? '（備援來源，可能晚 5 分鐘）' : ''}${LIVE.src && LIVE.src !== '證交所' ? '（證交所即時連不上，改用 Yahoo 的持股報價，族群強弱暫停）' : ''}`;
   const rows = [['盤中即時', liveLine], ['盤後資料', `${esc((D.quote_date || '–').slice(5).replace('-', '/'))} 收盤・${esc(String(D.generated || '–').slice(5))} 產生`]];
   rows.push(['各項資料', srcDates()]);
   if (st && st.why) rows.push(['現在', esc(st.why)]);
