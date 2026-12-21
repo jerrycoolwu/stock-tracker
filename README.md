@@ -189,3 +189,18 @@ data/tracker.db   累積的歷史資料（SQLite）
 這些改動只存在那支手機的瀏覽器（換手機或清除瀏覽資料就回到雲端清單），按「恢復雲端清單」也能還原。
 手機加的股票有收盤價、法人和集保大戶（從個股檔讀）；盤中即時價要那檔在族群清單裡才有；K 線提醒和籌碼訊號只算 `TRACKER_HOLDINGS` 裡的持股。
 要讓每台裝置都一樣，請改 GitHub 密鑰 `TRACKER_HOLDINGS`。美股也請寫在那裡。
+
+## 用外部排程啟動盤中更新
+
+GitHub 自己的排程常晚好幾個小時，早上不一定會啟動盤中更新。想要每天準時開始，可以請外部排程服務在平日 08:50（台北）幫你按一次 Run workflow：
+
+1. GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token。Repository access 選 **Only select repositories** 和這個 repo；Permissions 的 **Actions** 設 **Read and write**，其他不用開。
+2. 在排程服務（例如 cron-job.org）新增一個工作：
+   - URL：`https://api.github.com/repos/<你的帳號>/<repo 名稱>/actions/workflows/live.yml/dispatches`
+   - 方法：`POST`
+   - Headers：`Accept: application/vnd.github+json`、`Authorization: Bearer <你的權杖>`、`X-GitHub-Api-Version: 2022-11-28`、`Content-Type: application/json`
+   - Body：`{"ref":"main"}`
+   - 時間：週一到週五 08:50，時區 Asia/Taipei
+3. 成功時排程服務會記錄回應 `204`，Actions → live 會出現一個新的執行，一路跑到收盤。
+
+權杖只放在排程服務裡，不要貼進 repo、issue 或任何公開的地方。外洩或不用時，到同一頁按 Revoke。權杖到期後要重新產生並更新排程服務裡的 Authorization。
