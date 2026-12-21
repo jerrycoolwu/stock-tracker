@@ -9,7 +9,7 @@ import json
 import os
 import sys
 
-from . import db, fund, news, snapshot, update
+from . import db, fund, news, snapshot, update, verify
 
 
 def price_check(con, cfg):
@@ -70,6 +70,11 @@ def run(cfg, base):
             latest[label] = "-"
     print("各類資料最新日期：", "，".join(f"{k} {v}" for k, v in latest.items()))
     price_check(con, cfg)
+    try:
+        for line in verify.report(verify.run(con, cfg)):
+            print(line)
+    except Exception:  # noqa: BLE001 - the cross-check never stops the build
+        print("::warning::交叉比對沒有完成")
     if not pw:
         print("::error::還沒設定密鑰 TRACKER_SNAPSHOT_PASSWORD，為了不公開持股，這次不產生頁面。")
         return 1

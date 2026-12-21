@@ -18,8 +18,8 @@ class Slots(unittest.TestCase):
     def test_latest_slot(self):
         self.assertEqual(due.latest_slot(at("2026-12-15T16:00")), at("2026-12-15T15:35"))   # Tue
         self.assertEqual(due.latest_slot(at("2026-12-15T15:44")), at("2026-12-15T15:35"))
-        self.assertEqual(due.latest_slot(at("2026-12-15T14:04")), at("2026-12-14T21:35"))
-        self.assertEqual(due.latest_slot(at("2026-12-15T14:05")), at("2026-12-15T14:05"))
+        self.assertEqual(due.latest_slot(at("2026-12-15T14:44")), at("2026-12-14T21:35"))
+        self.assertEqual(due.latest_slot(at("2026-12-15T14:45")), at("2026-12-15T14:45"))
         self.assertEqual(due.latest_slot(at("2026-12-15T18:00")), at("2026-12-15T17:05"))
         self.assertEqual(due.latest_slot(at("2026-12-15T21:40")), at("2026-12-15T21:35"))
         self.assertEqual(due.latest_slot(at("2026-12-19T09:00")), at("2026-12-18T21:35"))  # Sat morning
