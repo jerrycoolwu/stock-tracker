@@ -264,12 +264,14 @@ def flow_patterns(M, n=PAT_DAYS):
     A 法人默默買：三大法人合計 n 日內多數天買超、累計買超明顯且後半段比前半段買得多，
       融資餘額減少，股價持平或下跌（n 日漲跌 -15% ~ +3%）。
     B 沒人追也漲：股價 n 日漲 8% 以上、多數天收漲、站上月線，
-      三大法人沒有明顯買超、融資沒有增加，量能夠（日均成交值 ≥ 5000 萬且近 5 日量不縮）。"""
+      三大法人沒有明顯買超、融資沒有增加，量能夠（日均成交值 ≥ 5000 萬且近 5 日量不縮）。
+    C 強勢飆股：n 日漲 15% 以上、站上月線、近 5 日量大於月均量；不限是誰在買，
+      標出法人買賣與融資變化（例如融資、當沖推升的資安股也會列進來）。"""
     S = M["S"]
     m = len(M["fdates"])
-    A, B = [], []
+    A, B, C = [], [], []
     if m < n + 1 or len(M["dates"]) < n + 1:
-        return A, B
+        return A, B, C
     for c, s in S.items():
         cl = s["c"]
         if any(x is None for x in cl[-(n + 1):]):
@@ -305,7 +307,13 @@ def flow_patterns(M, n=PAT_DAYS):
         if (pc >= 8 and up_days >= n * 0.6 and ma20 and cl[-1] > ma20 and share <= 2 and mf_ok and v5 >= v20 * 0.9):
             B.append(_row(M, c, f"{n} 日漲 {pc:+.1f}%（{up_days} 天收漲）｜法人 {net:+,} 張｜{mf_txt}｜日均 {avg_val / 1e8:.1f} 億",
                           pc))
-    return _top(A, 30), _top(B, 30)
+        # C 強勢飆股：不管是誰在買，n 日漲 15% 以上、站上月線、量放大；把法人和融資列出來讓你自己判斷是誰推的
+        if pc >= 15 and ma20 and cl[-1] > ma20 and v5 >= v20:
+            who = "法人買" if share >= 5 else "法人賣" if share <= -5 else "法人沒明顯進出"
+            hot = "、融資大增" if dmf is not None and dmf > max(300, abs(mf0 or 0) * 0.1) else ""
+            C.append(_row(M, c, f"{n} 日漲 {pc:+.1f}%｜{who}{hot}（法人 {net:+,} 張｜{mf_txt}）｜量是月均 {v5 / max(v20, 1):.1f} 倍",
+                          pc))
+    return _top(A, 30), _top(B, 30), _top(C, 30)
 
 
 def pe_screens(M):
@@ -354,12 +362,13 @@ def screens(M):
         out.append({"key": key, "title": title, "note": note, "lists": lists})
 
     # ---- 籌碼型態觀察清單
-    A, B = flow_patterns(M)
+    A, B, C = flow_patterns(M)
     if len(M["fdates"]) > PAT_DAYS:
         sec("pattern", "籌碼觀察", f"看最近 {PAT_DAYS} 個交易日（{M['fdates'][-PAT_DAYS]} 起），日均成交值 5000 萬以上。"
             "只是挑出值得觀察的型態，不是買賣建議。", [
                 {"title": "法人一直買、融資減少、股價沒漲", "rows": A},
-                {"title": "股價一直漲、法人融資都沒追、量夠", "rows": B}])
+                {"title": "股價一直漲、法人融資都沒追、量夠", "rows": B},
+                {"title": "強勢飆股：10 日漲 15% 以上、量放大（不管是誰在買）", "rows": C}])
 
     # ---- 本益比
     pe_sec = pe_screens(M)

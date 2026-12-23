@@ -521,21 +521,27 @@ class FlowPatterns(unittest.TestCase):
         S = {"2330": stock(flat, [0] * 20 + [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000],
                            [5000 - i * 20 for i in range(n)]),
              "2317": stock(rise, [0] * n, [3000] * n),
-             "1234": stock(flat, [0] * n, [3000] * n)}
+             "1234": stock(flat, [0] * n, [3000] * n),
+             # 融資推升的飆股：漲得快、法人沒買、融資一直增加（像 12 月的資安股）
+             "0050": stock([100 * 1.03 ** i for i in range(n)], [0] * n, [1000 + i * 100 for i in range(n)])}
         return market, {"S": S, "dates": dates, "fdates": dates, "names": {c: c for c in S}}
 
     def test_patterns(self):
         market, M = self._m()
-        A, B = market.flow_patterns(M)
+        A, B, C = market.flow_patterns(M)
         self.assertEqual([r["code"] for r in A], ["2330"])
         self.assertEqual([r["code"] for r in B], ["2317"])
         self.assertIn("融資 -200 張", A[0]["m"])
+        # 飆股清單不限是誰在買：融資推升的那檔也在，漲最多的排前面
+        self.assertEqual([r["code"] for r in C], ["0050", "2317"])
+        self.assertIn("融資大增", C[0]["m"])
+        self.assertNotIn("融資大增", C[1]["m"])
 
     def test_screen_section(self):
         market, M = self._m()
         sec = market.screens({**M, "week_dates": [], "weeks": {}})[0]
         self.assertEqual(sec["key"], "pattern")
-        self.assertEqual(len(sec["lists"]), 2)
+        self.assertEqual(len(sec["lists"]), 3)
 
 
 class Fund(unittest.TestCase):
