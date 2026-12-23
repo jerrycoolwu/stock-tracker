@@ -898,7 +898,14 @@ async function refreshAll() {
     const before = LIVE && LIVE.at;
     AGE_CHECKED = clock(tpeClock().m);
     if (!ghRepo() || !PW) AGE_NOTE = PAYLOAD.data ? '示範資料沒有即時報價' : '';
-    else if (await loadLive(false)) { lastLive = Date.now(); AGE_NOTE = LIVE.at !== before ? '' : '已經是最新的一份，GitHub 上還沒有更新的'; }
+    else if (await loadLive(false)) {
+      lastLive = Date.now();
+      const st0 = liveState();
+      AGE_NOTE = LIVE.at !== before ? '已讀到新的報價'
+        : st0 && /^今日收盤/.test(st0.short || '') ? '今天已收盤，價格不會再變；法人、融資等盤後資料 14:45 起陸續更新'
+        : tpeClock().wd >= 1 && tpeClock().wd <= 5 && tpeClock().m >= 9 * 60 && tpeClock().m <= 13 * 60 + 35 ? '已經是最新的一份，盤中約每 5 分鐘更新一次'
+        : '已經是最新的一份';
+    }
     else AGE_NOTE = LIVE_ERRS[LIVE_ERR] || '';
     const st = PW && ghRepo() ? liveState() : null;
     RUNINFO = st && st.act ? await liveRunInfo() : null;
@@ -1870,7 +1877,7 @@ function uiAge() {   // 標題列下方：資料有多新（盤中看即時，�
       : `<span class="age old">收盤資料是 ${lag} 個平日前</span>`;
   }
   if (!badge) { el.innerHTML = ''; return; }
-  el.innerHTML = `<span class="tap age-btn" onclick="ageToggle()">${badge}${AGE_CHECKED ? `<span class="muted"> ${esc(AGE_CHECKED)} 已檢查</span>` : ''} <span class="muted">${AGE_OPEN ? '▴' : 'ⓘ'}</span></span>`;
+  el.innerHTML = `<span class="tap age-btn" onclick="ageToggle()">${badge}${AGE_CHECKED ? `<span class="muted"> ${esc(AGE_CHECKED)} 已檢查</span>` : ''}${AGE_NOTE && !AGE_OPEN ? `<span class="muted" style="display:block;font-size:12px;margin-top:2px">${esc(AGE_NOTE)}</span>` : ''} <span class="muted">${AGE_OPEN ? '▴' : 'ⓘ'}</span></span>`;
   const box = $('#agePanel'); if (box) box.innerHTML = AGE_OPEN ? agePanel(st) : '';
 }
 // 各類盤後資料各自的日期與平常公布時間（台北）：收盤約 14:00、法人約 15:30、本益比傍晚、融資與借券約 21:30
