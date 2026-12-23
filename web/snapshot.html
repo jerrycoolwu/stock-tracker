@@ -756,7 +756,7 @@ function ghRepo() {
 // ---- 資料新舊與刷新 ----
 // 即時報價放在 live 分支：先走 GitHub API（沒登入每個 IP 每小時 60 次），被限流或失敗就改讀 raw（CDN 快取約 5 分鐘）。
 // LIVE_AT：上次成功讀到的時間；LIVE_SRC：'api' 或 'raw'；LIVE_ERR：最近一次沒讀到的原因。
-let LIVE_TRIED = false, LIVE_AT = 0, LIVE_SRC = '', LIVE_ERR = '', API_WAIT = 0, NEWBUILD = false, RUNINFO = null, AGE_OPEN = false, AGE_NOTE = '', AGE_CHECKED = '';
+let LIVE_ETAG = '', ETAG_OK = true, LIVE_TRIED = false, LIVE_AT = 0, LIVE_SRC = '', LIVE_ERR = '', API_WAIT = 0, NEWBUILD = false, RUNINFO = null, AGE_OPEN = false, AGE_NOTE = '', AGE_CHECKED = '';
 const LIVE_ERRS = {rate: 'GitHub 暫時限制讀取次數（同一個網路用太多次），改用備援來源也沒讀到，稍後再試',
   missing: '還沒有即時資料（盤中更新跑過一次才會有）', pw: '即時資料解不開（可能剛換過密碼，等下一次盤中更新就好）',
   net: '連不上 GitHub，檢查網路後再按刷新'};
@@ -765,13 +765,24 @@ async function loadLive(quiet) {
   // 自動輪詢時，持股頁正在填成本就先不重畫，免得打到一半的數字被清掉
   const paint = () => { if (!(quiet && (posEdit || holdEditOpen) && curTab === 'hold' && curStock == null && curTheme == null)) render(); };
   LIVE_MSG = '讀取中…'; if (!quiet) render();
-  const urls = [['api', `https://api.github.com/repos/${gh[0]}/${gh[1]}/contents/live.json?ref=live&t=${Date.now()}`, {headers: {Accept: 'application/vnd.github.raw+json'}, cache: 'no-store'}],
+  // API 先問「有沒有變」（帶上次的 ETag）：沒變回 304，不算進 GitHub 每小時 60 次的讀取上限
+  const apiHdr = {Accept: 'application/vnd.github.raw+json'}; if (ETAG_OK && LIVE_ETAG && LIVE) apiHdr['If-None-Match'] = LIVE_ETAG;
+  const urls = [['api', `https://api.github.com/repos/${gh[0]}/${gh[1]}/contents/live.json?ref=live`, {headers: apiHdr, cache: 'no-store'}],
                 ['raw', `https://raw.githubusercontent.com/${gh[0]}/${gh[1]}/live/live.json?t=${Date.now()}`, {cache: 'no-store'}]];
   let err = 'net';
   for (const [src, u, o] of urls) {
     if (src === 'api' && Date.now() < API_WAIT) { err = 'rate'; continue; }
     let res;
-    try { res = await fetch(u, o); } catch (e) { continue; }   // offline or blocked: try the next source
+    try { res = await fetch(u, o); } catch (e) {
+      // 帶 ETag 的請求被瀏覽器擋下（跨網域預檢失敗）：這次改用不帶 ETag 再讀一次，之後也不再帶
+      if (src === 'api' && o.headers && o.headers['If-None-Match']) {
+        ETAG_OK = false;
+        try { res = await fetch(u, {...o, headers: {Accept: 'application/vnd.github.raw+json'}}); } catch (e2) { continue; }
+      } else continue;   // offline or blocked: try the next source
+    }
+    if (src === 'api' && res.status === 304 && LIVE) {   // 沒有新的一份：手上的就是最新
+      LIVE_SRC = 'api'; LIVE_TRIED = true; LIVE_AT = Date.now(); LIVE_ERR = ''; LIVE_MSG = ''; paint(); return true;
+    }
     if (!res.ok) {
       const h = k => (res.headers && res.headers.get && res.headers.get(k)) || '';
       if (src === 'api' && (res.status === 403 || res.status === 429)) {   // rate limited: skip the API until it resets
@@ -780,7 +791,9 @@ async function loadLive(quiet) {
       continue;
     }
     let x;
+    const tag = src === 'api' && res.headers && res.headers.get ? res.headers.get('etag') || '' : '';
     try { x = await openBox(await res.json(), PW); } catch (e) { err = 'pw'; continue; }
+    if (tag) LIVE_ETAG = tag;
     // 備援來源可能比手上這份還舊（CDN 快取），舊的不要蓋掉新的
     if (!LIVE || !LIVE.at || !x.at || x.at >= LIVE.at) { LIVE = x; LIVE_SRC = src; }
     LIVE_TRIED = true; LIVE_AT = Date.now(); LIVE_ERR = ''; LIVE_MSG = ''; paint(); return true;
@@ -806,8 +819,8 @@ function liveState() {
     if (N.m > end + 12) return {lv: 'old', short: `即時停在 ${t}`, act: true,
       why: `盤中更新在收盤前就停了，最後一筆是 ${t}。收盤價等盤後更新（台北 14:45 以後）就會出現。`};
     if (wk && N.m >= 9 * 60 && idle != null && idle > 15) return {lv: 'old', short: `即時停在 ${t}`, act: true,
-      why: `已經 ${idle} 分鐘沒有新的即時報價（最後一筆 ${t}，平常每 5 分鐘一次）。`};
-    return {lv: 'ok', short: '即時 ' + t, why: `今天 ${t} 的報價，盤中每 5 分鐘更新一次。`};
+      why: `已經 ${idle} 分鐘沒有新的即時報價（最後一筆 ${t}，平常每 2 分鐘一次）。`};
+    return {lv: 'ok', short: '即時 ' + t, why: `今天 ${t} 的報價，盤中每 2 分鐘更新一次。`};
   }
   // 今天有跑盤中更新，但證交所給的還是前一個交易日：今天沒開盤（假日、颱風假）
   if (LIVE && run === N.today && LIVE.date && LIVE.date < N.today && N.m <= end + 15 && (N.m >= 9 * 60 + 30 || (wrote != null && wrote >= 9 * 60 + 30)))
@@ -835,7 +848,7 @@ async function liveRunInfo() {
 function runAdvice(st) {
   const gh = ghRepo(), url = gh ? `https://github.com/${gh[0]}/${gh[1]}/actions/workflows/live.yml` : '';
   const how = url ? `到 <a href="${url}" target="_blank" rel="noopener">GitHub → Actions → live</a> 按「Run workflow」` : '到 GitHub → Actions → live 按「Run workflow」';
-  const R = RUNINFO, after = '，1–2 分鐘後再按刷新，之後會自己每 5 分鐘更新到收盤。';
+  const R = RUNINFO, after = '，1–2 分鐘後再按刷新，之後會自己每 2 分鐘更新到收盤。';
   if (!st || !st.act) return '';
   if (R && R.kind === 'running') return `盤中更新從 ${R.start} 開始在跑，只是最近沒抓到新報價（可能證交所暫時連不上），過幾分鐘再按刷新。一直停住的話，${how}重新啟動${after}`;
   if (R && R.kind === 'queued') return `盤中更新已經排隊，等 GitHub 分配機器，通常幾分鐘內開始，之後再按刷新。`;
@@ -843,7 +856,7 @@ function runAdvice(st) {
   if (R && R.kind === 'none') return `今天早上 GitHub 沒有啟動盤中更新（排程常被延後或略過）。${how}${after}今天休市就不用管。`;
   return `可能是今天早上 GitHub 沒有啟動盤中更新（排程常被延後或略過）。${how}${after}今天休市就不用管。`;
 }
-// 盤中（台北週一到週五 08:55–14:00）頁面開著時，每 5 分鐘自動讀一次即時報價；切回這個頁面時也會讀。
+// 盤中（台北週一到週五 08:55–14:00）頁面開著時，每 2 分鐘自動讀一次即時報價；切回這個頁面時也會讀。
 // 收盤後還會讀到 14:00，才拿得到 13:30 的收盤價。
 function inSession() {
   const N = tpeClock();
@@ -853,7 +866,7 @@ let lastLive = 0, lastBuild = Date.now();
 function startLivePoll() {
   const tick = () => {
     if (document.visibilityState === 'hidden') return;
-    if (inSession() && Date.now() - lastLive > 4.5 * 60e3) { lastLive = Date.now(); loadLive(true); }
+    if (inSession() && Date.now() - lastLive > 1.8 * 60e3) { lastLive = Date.now(); loadLive(true); }
     // 頁面放在背景很久（例如隔天才切回來），看一下有沒有新的盤後資料；有的話只提示，不自己重新載入
     if (!NEWBUILD && Date.now() - lastBuild > 30 * 60e3) { lastBuild = Date.now(); checkNewBuild(true); }
   };
@@ -901,9 +914,11 @@ async function refreshAll() {
     else if (await loadLive(false)) {
       lastLive = Date.now();
       const st0 = liveState();
-      AGE_NOTE = LIVE.at !== before ? '已讀到新的報價'
+      const qt = (LIVE.time || '').slice(0, 5), wm = LIVE.at ? hhmm(LIVE.at.slice(11)) : null, ago = wm != null ? tpeClock().m - wm : null;
+      const what = `讀到 ${qt || '?'} 的報價（${LIVE_SRC === 'raw' ? '備援來源' : 'GitHub'}${ago != null && ago >= 0 && LIVE.at.slice(0, 10) === tpeClock().today ? `，${ago} 分鐘前寫入` : ''}）`;
+      AGE_NOTE = LIVE.at !== before ? '有新的：' + what
         : st0 && /^今日收盤/.test(st0.short || '') ? '今天已收盤，價格不會再變；法人、融資等盤後資料 14:45 起陸續更新'
-        : tpeClock().wd >= 1 && tpeClock().wd <= 5 && tpeClock().m >= 9 * 60 && tpeClock().m <= 13 * 60 + 35 ? '已經是最新的一份，盤中約每 5 分鐘更新一次'
+        : tpeClock().wd >= 1 && tpeClock().wd <= 5 && tpeClock().m >= 9 * 60 && tpeClock().m <= 13 * 60 + 35 ? `沒有更新的：${what}，盤中約每 2 分鐘一份`
         : '已經是最新的一份';
     }
     else AGE_NOTE = LIVE_ERRS[LIVE_ERR] || '';
@@ -944,7 +959,7 @@ function digestCard() {
     ${G.length ? line('盤中強', G.slice(0, 4).map(g => chip(g.name, g.avg))) + line('盤中弱', G.slice(-2).reverse().map(g => chip(g.name, g.avg))) : ''}
     ${line('主流', pick('主流', 4).length ? pick('主流', 4) : R.themes.slice(0, 3).map(t => chip(t.name, t.r1)))}
     ${line('新面孔', pick('新面孔', 3))}${line('法人買', pick('法人買、融資減', 3))}${line('大戶加碼', pick('大戶週增', 3))}${line('新聞升溫', rise)}
-    ${run ? `<div class="muted small" style="margin-top:8px">盤中每 5 分鐘自動更新。標題列的時間停住了（例如早上的排程沒跑）：<a href="${run}" target="_blank" rel="noopener">GitHub 執行頁</a> 按 Run workflow，1–2 分鐘後按刷新。</div>` : ''}</div>`;
+    ${run ? `<div class="muted small" style="margin-top:8px">盤中每 2 分鐘自動更新。標題列的時間停住了（例如早上的排程沒跑）：<a href="${run}" target="_blank" rel="noopener">GitHub 執行頁</a> 按 Run workflow，1–2 分鐘後按刷新。</div>` : ''}</div>`;
 }
 let holdDetail = null;
 let posEdit = false, posMsg = '';
@@ -1893,7 +1908,7 @@ function agePanel(st) {
   const gh = ghRepo(), url = gh ? `https://github.com/${gh[0]}/${gh[1]}/actions` : '';
   const ago = LIVE_AT ? Math.max(0, Math.round((Date.now() - LIVE_AT) / 60e3)) : null;
   const liveLine = !LIVE ? (PW && gh ? '這次開頁面還沒讀到' : '這個頁面沒有即時資料')
-    : `${esc(liveWhen())} 的報價${ago != null ? `，${ago ? ago + ' 分鐘前' : '剛剛'}讀到` : ''}${LIVE_SRC === 'raw' ? '（備援來源，可能晚 5 分鐘）' : ''}${LIVE.src && LIVE.src !== '證交所' ? '（證交所即時連不上，改用 Yahoo 的持股報價，族群強弱暫停）' : ''}`;
+    : `${esc(liveWhen())} 的報價${ago != null ? `，${ago ? ago + ' 分鐘前' : '剛剛'}讀到` : ''}${LIVE_SRC === 'raw' ? '（備援來源，可能晚幾分鐘）' : ''}${LIVE.src && LIVE.src !== '證交所' ? '（證交所即時連不上，改用 Yahoo 的持股報價，族群強弱暫停）' : ''}`;
   const rows = [['盤中即時', liveLine], ['盤後資料', `${esc((D.quote_date || '–').slice(5).replace('-', '/'))} 收盤・${esc(String(D.generated || '–').slice(5))} 產生`]];
   rows.push(['各項資料', srcDates()]);
   if (st && st.why) rows.push(['現在', esc(st.why)]);
@@ -1902,7 +1917,7 @@ function agePanel(st) {
   const adv = runAdvice(st);
   return `<div class="agebox">${rows.map(([k, v]) => `<div><span class="lbl">${k}</span>${v}</div>`).join('')}
     ${adv ? `<div class="adv">${adv}</div>` : ''}
-    <div class="muted">盤中（台北 09:00–13:30）每 5 分鐘自動更新即時報價；盤後資料平日在收盤價、法人、本益比、融資借券各自公布後更新（約 14:45、15:35、17:05、21:35），GitHub 有時會晚幾個小時才跑。「↻ 刷新」是重新讀取 GitHub 上最新的一份，不會啟動更新。${url && !adv ? `執行紀錄在 <a href="${url}" target="_blank" rel="noopener">GitHub Actions</a>。` : ''}</div>
+    <div class="muted">盤中（台北 09:00–13:30）約每 2 分鐘更新一次即時報價；盤後資料平日在收盤價、法人、本益比、融資借券各自公布後更新（約 14:45、15:35、17:05、21:35），GitHub 有時會晚幾個小時才跑。「↻ 刷新」是重新讀取 GitHub 上最新的一份，不會啟動更新。${url && !adv ? `執行紀錄在 <a href="${url}" target="_blank" rel="noopener">GitHub Actions</a>。` : ''}</div>
     <div style="text-align:right"><button class="ghost" onclick="ageToggle()">收起</button></div></div>`;
 }
 function uiAfterRender() {
